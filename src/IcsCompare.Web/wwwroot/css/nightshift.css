@@ -1,167 +1,316 @@
 /* =====================================================================================
    Nightshift - the direction he picked. Dark, dense, monospaced where the numbers and
-   the code are, colour used for state only. It restyles the same structure the shell
-   already has; it moves nothing that app.js addresses by id.
+   the code are, colour used for state only.
+
+   Every colour comes from a token below, and the tokens have two complete sets: one for
+   dark (the default) and one for light. The structure is shared; only the palette changes,
+   so no surface can be left dark inside a light page. Contrast on light is AA or better.
    ===================================================================================== */
 
-/* the palette is the dark one, whatever the toggle stored */
-:root,[data-theme="light"],[data-theme="dark"]{
-  --g4-ink:#e7eef9;
-  --g4-ink-2:#aab7cb;
-  --g4-ink-3:#7c8a9f;
-  --g4-line:rgba(255,255,255,.085);
-  --g4-line-2:rgba(255,255,255,.05);
+/* ---- tokens: light ------------------------------------------------------------------ */
+:root,[data-theme="light"]{
+  --ns-page:#eef2f9;
+  --ns-page-2:#e6ecf6;
+  --ns-panel:#ffffff;
+  --ns-panel-2:#f6f8fc;
+  --ns-panel-3:#eef2f8;
+  --ns-ink:#0e1526;
+  --ns-ink-2:#39465e;
+  --ns-ink-3:#5d6b82;
+  --ns-line:rgba(20,30,60,.12);
+  --ns-line-2:rgba(20,30,60,.07);
+  --ns-code:#ffffff;
+  --ns-accent:#15803d;
+  --ns-accent-ink:#ffffff;
+  --ns-shadow:0 1px 2px rgba(16,26,48,.06),0 10px 26px -22px rgba(16,26,48,.45);
+  --ns-mark:#0e1526;
+  /* state colours, readable on light */
+  --ns-diff:#b45309;
+  --ns-src:#c2410c;
+  --ns-tgt:#475569;
+  --ns-fail:#b42318;
+  --ns-fmt:#5d6b82;
+  /* code rows */
+  --ns-row-chg:#fff8e6;
+  --ns-row-chg-bar:#d97706;
+  --ns-row-del:#fef2f2;
+  --ns-row-del-bar:#dc2626;
+  --ns-row-ph:#f4f6fa;
+  --ns-row-fmt:#f7f9fc;
+  --ns-row-fmt-bar:#94a3b8;
+  --ns-ln:#8b98ac;
+  --ns-code-ink:#1f2a3c;
+}
+
+/* ---- tokens: dark (the default) ------------------------------------------------------ */
+[data-theme="dark"]{
+  --ns-page:#0a0e15;
+  --ns-page-2:#0b111a;
+  --ns-panel:#0e141d;
+  --ns-panel-2:#121821;
+  --ns-panel-3:#101720;
+  --ns-ink:#e7eef9;
+  --ns-ink-2:#aab7cb;
+  --ns-ink-3:#7c8a9f;
+  --ns-line:rgba(255,255,255,.085);
+  --ns-line-2:rgba(255,255,255,.05);
+  --ns-code:#0a0f16;
+  --ns-accent:#22c55e;
+  --ns-accent-ink:#04150a;
+  --ns-shadow:none;
+  --ns-mark:#04150a;
+  --ns-diff:#fbbf24;
+  --ns-src:#fb923c;
+  --ns-tgt:#94a3b8;
+  --ns-fail:#f87171;
+  --ns-fmt:#93a3b8;
+  --ns-row-chg:rgba(251,191,36,.10);
+  --ns-row-chg-bar:#fbbf24;
+  --ns-row-del:rgba(248,113,113,.10);
+  --ns-row-del-bar:#f87171;
+  --ns-row-ph:rgba(148,163,184,.06);
+  --ns-row-fmt:rgba(148,163,184,.05);
+  --ns-row-fmt-bar:#64748b;
+  --ns-ln:#4b5a70;
+  --ns-code-ink:#e7eef9;
+}
+
+/* the shell variables v4.css reads, so its own rules land in the same palette */
+:root,[data-theme="light"]{
+  --g4-ink:var(--ns-ink);
+  --g4-ink-2:var(--ns-ink-2);
+  --g4-ink-3:var(--ns-ink-3);
+  --g4-line:var(--ns-line);
+  --g4-line-2:var(--ns-line-2);
+  --g4-glass:linear-gradient(180deg,#ffffff,#ffffff);
+  --g4-glass-2:linear-gradient(180deg,#ffffff,#f8fafd);
+  --g4-rim:var(--ns-line);
+  --g4-shadow:var(--ns-shadow);
+  --g4-accent:var(--ns-accent);
+  --g4-accent-2:var(--ns-accent);
+  --g4-tint:rgba(21,128,61,.10);
+  --g4-tint-2:rgba(21,128,61,.18);
+  --ink3:var(--ns-ink-3);
+  --mono:"JetBrains Mono","SF Mono",ui-monospace,Menlo,Consolas,monospace;
+}
+[data-theme="dark"]{
+  --g4-ink:var(--ns-ink);
+  --g4-ink-2:var(--ns-ink-2);
+  --g4-ink-3:var(--ns-ink-3);
+  --g4-line:var(--ns-line);
+  --g4-line-2:var(--ns-line-2);
   --g4-glass:linear-gradient(180deg,#131a24,#0f1520);
   --g4-glass-2:linear-gradient(180deg,#121821,#0e141d);
-  --g4-rim:rgba(255,255,255,.085);
+  --g4-rim:var(--ns-line);
   --g4-shadow:none;
-  --g4-accent:#22c55e;
+  --g4-accent:var(--ns-accent);
   --g4-accent-2:#4ade80;
   --g4-tint:rgba(34,197,94,.12);
   --g4-tint-2:rgba(34,197,94,.20);
-  --ink3:#7c8a9f;
+  --ink3:var(--ns-ink-3);
   --mono:"JetBrains Mono","SF Mono",ui-monospace,Menlo,Consolas,monospace;
 }
-html,body{background:#0a0e15}
+
+/* ---- page -------------------------------------------------------------------------- */
+html,body{background:var(--ns-page)}
 body,body[data-theme]{
   background:
-    radial-gradient(900px 380px at 12% -14%, rgba(34,197,94,.07), transparent 70%),
-    linear-gradient(180deg,#0a0e15 0%,#0b111a 60%,#090d14 100%);
+    radial-gradient(900px 380px at 12% -14%, var(--g4-tint), transparent 70%),
+    linear-gradient(180deg,var(--ns-page) 0%,var(--ns-page-2) 60%,var(--ns-page) 100%);
+  color:var(--ns-ink);
 }
 .app{padding:9px 11px;gap:8px}
-.top{height:36px;gap:10px;padding:0 2px;border-bottom:1px solid var(--g4-line)}
-.top .mark{border-radius:6px;background:linear-gradient(160deg,#22c55e,#16a34a);color:#04150a}
-.top .name{font-size:12px;letter-spacing:.14em}
-.top .sub{font-size:10.5px;color:var(--g4-ink-3)}
-.top .crumb{font-size:10.5px;color:var(--g4-ink-3);font-family:var(--mono);letter-spacing:.02em}
-.top .primary.cmp{border-radius:7px;background:linear-gradient(180deg,#22c55e,#16a34a);color:#04150a;font-weight:800}
-.top .iconbtn{border-radius:7px}
 
-/* the two cards: their own row under the bar, database, connection and version on three lines */
-.dbrow{display:flex;gap:8px;min-width:0}
+/* ---- top bar ----------------------------------------------------------------------- */
+.top{height:36px;gap:10px;padding:0 2px;border-bottom:1px solid var(--ns-line)}
+.top .mark{border-radius:6px;background:var(--ns-accent);color:var(--ns-mark);box-shadow:none}
+.top .name{font-size:12px;letter-spacing:.14em;color:var(--ns-ink)}
+.top .sub{font-size:10.5px;color:var(--ns-ink-3)}
+.top .crumb{font-size:10.5px;color:var(--ns-ink-3);font-family:var(--mono);letter-spacing:.02em}
+.top .primary.cmp{border-radius:7px;background:var(--ns-accent);color:var(--ns-accent-ink);font-weight:800}
+.top .iconbtn{border-radius:7px;border:1px solid var(--ns-line);background:var(--ns-panel);color:var(--ns-ink-2)}
+.top .preview{background:var(--ns-panel-3);color:var(--ns-ink-2);border:1px solid var(--ns-line)}
+
+/* the menu sits above everything and is opaque, so it never mixes with a card under it */
+.overflow{position:relative;z-index:70}
+.overflow .menu{
+  position:absolute;right:0;top:calc(100% + 6px);z-index:80;
+  background:var(--ns-panel);border:1px solid var(--ns-line);border-radius:9px;
+  box-shadow:0 18px 40px -22px rgba(6,12,24,.55);padding:8px;
+}
+.overflow .menu .mk{color:var(--ns-ink-3);font-size:10px;letter-spacing:.08em;text-transform:uppercase}
+.overflow .menu .seg{border:1px solid var(--ns-line);border-radius:7px;padding:2px;background:var(--ns-panel-2)}
+.overflow .menu .seg span{padding:2px 8px;border-radius:5px;font-size:11px;color:var(--ns-ink-2)}
+.overflow .menu .seg span.on{background:var(--ns-accent);color:var(--ns-accent-ink);font-weight:700}
+.overflow .menu .mitem{color:var(--ns-ink-2);background:none;border:0;text-align:left;padding:6px 4px;border-radius:6px}
+.overflow .menu .mitem:hover{background:var(--ns-panel-2)}
+
+/* ---- the two cards ----------------------------------------------------------------- */
+.dbrow{display:flex;gap:8px;min-width:0;position:relative;z-index:1}
 .dbrow .dbcards{display:flex;gap:8px;flex:1 1 auto;min-width:0}
 .sidecard{
-  flex:1 1 0;min-width:0;text-align:left;border-radius:8px;padding:7px 10px;
-  background:#101720;border:1px solid var(--g4-line);box-shadow:none;
+  flex:1 1 0;min-width:0;text-align:left;border-radius:8px;padding:5px 22px 5px 9px;
+  background:var(--ns-panel);border:1px solid var(--ns-line);box-shadow:var(--ns-shadow);
+  position:relative;min-height:48px;display:flex;flex-wrap:wrap;align-items:center;gap:1px 8px;cursor:pointer;
 }
+.sidecard:hover{background:var(--ns-panel-2)}
 .sidecard .clbl{
   font-size:8.5px;font-weight:800;letter-spacing:.11em;text-transform:uppercase;
-  color:#04150a;background:#22c55e;border-radius:3px;padding:1px 5px;
+  color:var(--ns-accent-ink);background:var(--ns-accent);border-radius:3px;padding:1px 5px;flex:0 0 auto;
 }
-.sidecard.tgt .clbl{background:#3b82f6;color:#fff}
-.sidecard .cnm{font-size:13px;font-weight:750;color:#eaf1fb;letter-spacing:.01em}
-.sidecard .ccx,.sidecard .cvr{font-size:10px;color:var(--g4-ink-3);font-family:var(--mono)}
-.dbrow .swap{align-self:center}
+.sidecard.tgt .clbl{background:#1d4ed8;color:#fff}
+.sidecard .chip-in{display:flex;flex-direction:column;align-items:flex-start;gap:0;min-width:0;flex:1 1 auto}
+.sidecard .cnm{font-size:13px;font-weight:750;color:var(--ns-ink);letter-spacing:.01em;position:static;width:auto;max-width:100%}
+.sidecard .ccx,.sidecard .cvr{font-size:10px;color:var(--ns-ink-3);font-family:var(--mono);position:static;width:auto;max-width:100%}
+.sidecard .cv{position:absolute;right:10px;top:50%;transform:translateY(-50%);opacity:.45;color:var(--ns-ink-3)}
+.dbrow .swap{align-self:center;border:1px solid var(--ns-line);background:var(--ns-panel);color:var(--ns-ink-2);border-radius:7px}
 
-/* hero: the number and its split on the left, what was read on the right */
-.hero{display:flex;gap:18px;align-items:flex-start;padding:10px 14px 9px;border-radius:10px}
-.hmain{flex:1 1 auto;min-width:0}
-.hnum{display:flex;align-items:baseline;gap:9px}
-.hnum #sDiff{font-family:var(--mono);font-size:30px;line-height:1.05;font-weight:700;color:#f2f7ff}
-.hnum .hu{font-size:9.5px;font-weight:800;letter-spacing:.13em;text-transform:uppercase;color:var(--g4-ink-3)}
-.hsplit{display:flex;flex-wrap:wrap;gap:4px 14px;margin-top:4px}
-.hsplit .hs{display:inline-flex;align-items:baseline;gap:5px;font-size:10.5px;color:var(--g4-ink-3)}
-.hsplit .hs b{font-family:var(--mono);font-size:12px;font-weight:700}
-.hsplit .hs:nth-child(1) b{color:#fbbf24}
-.hsplit .hs:nth-child(2) b{color:#fb923c}
-.hsplit .hs:nth-child(3) b{color:#94a3b8}
-.hsplit .hs:nth-child(4) b{color:#f87171}
-.hfmt{margin-top:3px;font-size:10px;color:var(--g4-ink-3);display:flex;align-items:center;gap:6px}
-.hfmt b{font-family:var(--mono);font-size:11px;color:#cbd5e1}
-.hfmt .bar{color:rgba(255,255,255,.18)}
+/* ---- hero -------------------------------------------------------------------------- */
+.hero{
+  display:flex;gap:18px;align-items:flex-start;padding:7px 14px 6px;border-radius:10px;
+  background:var(--ns-panel);border:1px solid var(--ns-line);box-shadow:var(--ns-shadow);
+}
+.hmain{flex:1 1 auto;min-width:0;display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px}
+.hnum{flex:0 0 auto;display:flex;align-items:baseline;gap:9px}
+.hnum #sDiff{font-family:var(--mono);font-size:26px;line-height:1.05;font-weight:700;color:var(--ns-ink)}
+.hnum .hu{font-size:9.5px;font-weight:800;letter-spacing:.13em;text-transform:uppercase;color:var(--ns-ink-3)}
+.hsplit{flex:1 1 auto;min-width:0;display:flex;flex-wrap:wrap;justify-content:flex-start;gap:3px 13px;margin:0}
+.hsplit .hs{display:inline-flex;align-items:baseline;gap:5px;font-size:10.5px;color:var(--ns-ink-3)}
+.hsplit .hs b{font-family:var(--mono);font-size:12px;font-weight:700;color:var(--ns-ink-2)}
+.hsplit .hs:nth-child(1) b{color:var(--ns-diff)}
+.hsplit .hs:nth-child(2) b{color:var(--ns-src)}
+.hsplit .hs:nth-child(3) b{color:var(--ns-tgt)}
+.hsplit .hs:nth-child(4) b{color:var(--ns-fail)}
+.hfmt{flex:0 0 100%;margin:0;font-size:10px;color:var(--ns-ink-3);display:flex;align-items:center;gap:6px;justify-content:flex-start}
+.hfmt b{font-family:var(--mono);font-size:11px;color:var(--ns-ink-2)}
+.hfmt .bar{color:var(--ns-line)}
 .hfmt .nc{
-  font-size:8px;font-weight:800;letter-spacing:.1em;color:#93a3b8;
-  border:1px solid rgba(255,255,255,.14);border-radius:3px;padding:0 4px;
+  font-size:8px;font-weight:800;letter-spacing:.1em;color:var(--ns-fmt);
+  border:1px solid var(--ns-line);border-radius:3px;padding:0 4px;
 }
-.hsub{font-size:10px;color:var(--g4-ink-3);margin-top:3px}
-.hchg{font-size:10px;color:var(--g4-ink-3)}
-.strip{height:4px;border-radius:3px;margin-top:6px;max-width:420px}
+.hsub{flex:0 0 auto;margin:0;font-size:10px;color:var(--ns-ink-3)}
+.hchg{flex:0 0 auto;margin:0;font-size:10px;color:var(--ns-ink-3)}
+.strip{flex:0 0 100%;height:3px;border-radius:3px;margin-top:4px;max-width:420px}
 
-.oread{flex:0 0 auto;min-width:0;text-align:right;padding-left:16px;border-left:1px solid var(--g4-line)}
-.oread .olbl{font-size:8.5px;font-weight:800;letter-spacing:.13em;text-transform:uppercase;color:var(--g4-ink-3)}
-.oread .oval{font-family:var(--mono);font-size:24px;font-weight:700;color:#f2f7ff;line-height:1.15}
-.chipsband{justify-content:flex-end;border:0;background:none;box-shadow:none;padding:4px 0 0;min-height:0;gap:4px 12px}
+.oread{flex:0 0 auto;min-width:0;text-align:right;padding-left:16px;border-left:1px solid var(--ns-line)}
+.oread .olbl{font-size:8.5px;font-weight:800;letter-spacing:.13em;text-transform:uppercase;color:var(--ns-ink-3)}
+.oread .oval{font-family:var(--mono);font-size:22px;font-weight:700;color:var(--ns-ink);line-height:1.15}
+.chipsband{
+  justify-content:flex-end;border:0;background:none;box-shadow:none;padding:4px 0 0;min-height:0;gap:4px 12px;
+}
 .chipsband .kchip{
   height:auto;padding:0;border:0;background:none;box-shadow:none;
   display:flex;flex-direction:column-reverse;align-items:flex-end;gap:1px;
-  font-size:8.5px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--g4-ink-3);
+  font-size:8.5px;font-weight:700;letter-spacing:.1em;text-transform:uppercase;color:var(--ns-ink-3);
 }
-.chipsband .kchip b{font-family:var(--mono);font-size:12px;font-weight:700;letter-spacing:0;color:#dbe6f5}
-.chipsband .kchip.on b{color:#22c55e}
-
-/* the work area: a fixed list column, the panes take the rest */
-.work{grid-template-columns:340px minmax(0,1fr);gap:8px}
-.listband,.pane,.foot{border-radius:10px;background:#0e141d;border:1px solid var(--g4-line);box-shadow:none}
-.listband .lh{padding:9px 11px 7px;gap:7px}
-.listband .lh .t{font-size:11.5px;letter-spacing:.02em}
-.listband .lh .n{font-family:var(--mono);font-size:10px;background:rgba(255,255,255,.06);color:#aab7cb}
-.listband .r{min-height:23px;font-size:11px}
-.listband .r .nm{font-size:11px}
-.listband .grp .gn{font-size:8.5px;letter-spacing:.11em;color:var(--g4-ink-3)}
-.listband .grp .gc{font-family:var(--mono);font-size:10px}
-.pane .ph{height:30px;padding:0 10px;border-bottom:1px solid var(--g4-line)}
-.pane .ph .ptag{font-size:8px;border-radius:3px;background:#22c55e;color:#04150a}
-.pane:nth-of-type(2) .ph .ptag{background:#3b82f6;color:#fff}
-.pane .code{background:#0a0f16;padding:4px 0}
-.pane .code .cl{font-size:11px;line-height:19px}
-.pane .code .cl .ln{color:#4b5a70;font-size:9.5px}
-.cl.dch{background:rgba(251,191,36,.10);box-shadow:inset 3px 0 0 #fbbf24}
-.cl.dmi{background:rgba(248,113,113,.10);box-shadow:inset 3px 0 0 #f87171}
-.cl.dph{background:rgba(148,163,184,.06);color:#5f6d82}
-.cl.dfm{background:rgba(148,163,184,.05);box-shadow:inset 3px 0 0 #64748b}
-.objbar .onm{font-family:var(--mono);font-size:12px}
-.objbar .okind{font-size:8px;letter-spacing:.1em;background:rgba(59,130,246,.16);color:#93c5fd;border-radius:3px}
-.foot{border-radius:10px}
-.foot .primary,#runBtn{border-radius:7px}
-
-/* the split row reads left, under the number, not pushed to the far right */
-.hero .hsplit{justify-content:flex-start}
-.hfmt{justify-content:flex-start}
+.chipsband .kchip b{font-family:var(--mono);font-size:12px;font-weight:700;letter-spacing:0;color:var(--ns-ink-2)}
 .chipsband .kchip.on{background:none;box-shadow:none;border:0}
+.chipsband .kchip.on b{color:var(--ns-accent)}
+.chipsband .kchip:hover{background:none;color:var(--ns-ink-2)}
 
-/* the card: the tag and the database on the first line, connection and version under them */
-.dbrow .sidecard{display:flex;flex-wrap:wrap;align-items:center;gap:1px 8px}
-.dbrow .sidecard .clbl{flex:0 0 auto}
-.dbrow .sidecard .cnm{flex:1 1 auto;min-width:0;overflow-wrap:anywhere}
-.dbrow .sidecard .ccx,.dbrow .sidecard .cvr{flex:0 0 100%;min-width:0;overflow-wrap:anywhere}
-.dbrow .sidecard .cv{margin-left:auto}
-
-/* the list header is always two rows: its column is a fixed width, so one row never fits */
-.listband .lh{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"t n" "s f";
-  align-items:center;gap:6px 8px}
-.listband .lh .t{grid-area:t}
+/* ---- work area --------------------------------------------------------------------- */
+.work{grid-template-columns:340px minmax(0,1fr);gap:8px}
+.listband,.pane,.foot{
+  border-radius:10px;background:var(--ns-panel);border:1px solid var(--ns-line);box-shadow:var(--ns-shadow);
+}
+.listband .lh{
+  display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"t n" "s f";
+  align-items:center;gap:6px 8px;padding:9px 11px 7px;
+}
+.listband .lh .t{grid-area:t;font-size:11.5px;letter-spacing:.02em;color:var(--ns-ink)}
 .listband .lh .grow{display:none}
-.listband .lh .n{grid-area:n;justify-self:end}
-.listband .lh .mini-search{grid-area:s;justify-self:stretch;width:auto;min-width:0}
-.listband .lh #filterStatus{grid-area:f;justify-self:end;flex:0 0 auto}
+.listband .lh .n{grid-area:n;justify-self:end;font-family:var(--mono);font-size:10px;
+  background:var(--ns-panel-3);color:var(--ns-ink-2);border-radius:20px;padding:1px 8px}
+.listband .lh .mini-search{grid-area:s;justify-self:stretch;width:auto;min-width:0;
+  background:var(--ns-panel-2);border:1px solid var(--ns-line);color:var(--ns-ink)}
+.listband .lh #filterStatus{grid-area:f;justify-self:end;flex:0 0 auto;
+  background:var(--ns-panel-2);border:1px solid var(--ns-line);color:var(--ns-ink-2)}
+.listband .gh{color:var(--ns-ink-3);border-color:var(--ns-line-2)}
+.listband .r{min-height:23px;font-size:11px;color:var(--ns-ink)}
+.listband .r .nm{font-size:11px;color:var(--ns-ink)}
+.listband .r.on,.listband .r.sel{background:var(--ns-panel-2)}
+.listband .grp{background:var(--ns-panel-2);border-color:var(--ns-line-2)}
+.listband .grp .gn{font-size:8.5px;letter-spacing:.11em;color:var(--ns-ink-3)}
+.listband .grp .gc{font-family:var(--mono);font-size:10px;color:var(--ns-ink-2)}
+.listband .r.st-diff .ch{color:var(--ns-diff)}
+.listband .r.st-src .ch{color:var(--ns-src)}
+.listband .r.st-tgt .ch{color:var(--ns-tgt)}
+.listband .r.st-fail .ch{color:var(--ns-fail)}
+.listband .r.st-fmt .ch{color:var(--ns-fmt)}
+.listband .grp .gd.diff{background:var(--ns-diff)}
+.listband .grp .gd.src{background:var(--ns-src)}
+.listband .grp .gd.tgt{background:var(--ns-tgt)}
+.listband .grp .gd.fail{background:var(--ns-fail)}
+.listband .grp .gd.fmt{background:var(--ns-row-fmt-bar)}
+.listband .empty{color:var(--ns-ink-3)}
 
-/* the card keeps its own box now that it lives in its own row, not in the top bar */
-.dbrow .sidecard{position:relative;padding:7px 24px 7px 10px;min-height:56px;
-  display:flex;flex-wrap:wrap;align-items:center;gap:1px 8px;cursor:pointer}
-.dbrow .sidecard .chip-in{display:flex;flex-direction:column;align-items:flex-start;gap:0;min-width:0;flex:1 1 auto}
-.dbrow .sidecard .cnm,.dbrow .sidecard .ccx,.dbrow .sidecard .cvr{position:static;width:auto;max-width:100%;flex:0 0 auto}
-.dbrow .sidecard .cv{position:absolute;right:10px;top:50%;transform:translateY(-50%);opacity:.45}
+/* panes */
+.pane .ph{height:30px;padding:0 10px;border-bottom:1px solid var(--ns-line);background:var(--ns-panel-2)}
+.pane .ph .ptag{font-size:8px;border-radius:3px;background:var(--ns-accent);color:var(--ns-accent-ink)}
+.pane:nth-of-type(2) .ph .ptag{background:#1d4ed8;color:#fff}
+.pane .ph .pconn,.pane .ph .db{color:var(--ns-ink-3)}
+.pane .ph .r{color:var(--ns-ink-3)}
+.pane .ph .link{color:var(--ns-accent)}
+.pane .code{background:var(--ns-code);padding:4px 0}
+.pane .code .cl{font-size:11px;line-height:19px;color:var(--ns-code-ink)}
+.pane .code .cl .ln{color:var(--ns-ln);font-size:9.5px}
+.cl.dch{background:var(--ns-row-chg);box-shadow:inset 3px 0 0 var(--ns-row-chg-bar)}
+.cl.dmi{background:var(--ns-row-del);box-shadow:inset 3px 0 0 var(--ns-row-del-bar)}
+.cl.dph{background:var(--ns-row-ph);color:var(--ns-ink-3)}
+.cl.dfm{background:var(--ns-row-fmt);box-shadow:inset 3px 0 0 var(--ns-row-fmt-bar)}
+.cl.sel{background:var(--ns-panel-2)}
+.cl.hunk{color:var(--ns-ink-3)}
+.pane .mmap{background:var(--ns-panel-2);border-left:1px solid var(--ns-line-2)}
+.pane .mmap.fmt i{background:var(--ns-row-fmt-bar)}
+.pane .empty-note{background:var(--ns-panel);color:var(--ns-ink-3)}
+.pane .empty-note .t{color:var(--ns-ink-2)}
+.pane .empty-note.bad .t{color:var(--ns-fail)}
 
-/* the hero is compact: every line of it sits tight so the code panes keep their height */
-.hero{padding:8px 14px 7px}
-.hmain{display:flex;flex-direction:column;gap:2px;min-width:0}
-.hnum #sDiff{font-size:28px}
-.hsplit{margin-top:0;gap:3px 13px}
-.hfmt{margin-top:0}
-.hsub{margin-top:0}
-.hchg{margin-top:0}
-.strip{margin-top:4px;height:3px}
-.oread .oval{font-size:22px}
+/* the bar above the panes */
+.objbar{color:var(--ns-ink-2)}
+.objbar .onm{font-family:var(--mono);font-size:12px;color:var(--ns-ink)}
+.objbar .okind{font-size:8px;letter-spacing:.1em;border-radius:3px;background:rgba(29,78,216,.14);color:#1d4ed8}
+[data-theme="dark"] .objbar .okind{background:rgba(59,130,246,.16);color:#93c5fd}
+.objbar .ometa{color:var(--ns-ink-3)}
 
-/* the hero becomes four short rows instead of five stacked blocks: number beside the split,
-   then the formatting line, then what was read and how long it took, then the strip */
-.dbrow .sidecard{min-height:48px;padding:5px 22px 5px 9px}
-.hmain{display:flex;flex-wrap:wrap;align-items:baseline;gap:2px 12px}
-.hnum{flex:0 0 auto}
-.hnum #sDiff{font-size:26px}
-.hsplit{flex:1 1 auto;min-width:0}
-.hfmt{flex:0 0 100%}
-.hsub{flex:0 0 auto}
-.hchg{flex:0 0 auto}
-.strip{flex:0 0 100%}
-.hero{padding:7px 14px 6px}
+/* ---- footer ------------------------------------------------------------------------ */
+.foot{background:var(--ns-panel)}
+.foot .fleft,.foot .fl2,.foot .fmeta{color:var(--ns-ink-3)}
+.foot b,.foot .seln{color:var(--ns-ink)}
+.foot .primary,#runBtn{border-radius:7px;background:var(--ns-accent);color:var(--ns-accent-ink);font-weight:800}
+.foot .ghost,.foot .secondary{border-radius:7px;border:1px solid var(--ns-line);background:var(--ns-panel-2);color:var(--ns-ink-2)}
+
+/* dropdowns and popovers that live over the work area */
+.pop,.menu,.dd,.picker{
+  background:var(--ns-panel);border:1px solid var(--ns-line);color:var(--ns-ink);
+  box-shadow:0 18px 40px -22px rgba(6,12,24,.55);
+}
+
+/* the search box and its clear button: the box never holds a value nobody typed */
+.listband .lh .searchwrap{grid-area:s;display:flex;gap:6px;min-width:0;align-items:center}
+.listband .lh .searchwrap .mini-search{flex:1 1 auto;min-width:0}
+.listband .lh .clear-filter{
+  flex:0 0 auto;height:24px;padding:0 8px;border-radius:6px;font-size:10px;font-weight:700;
+  border:1px solid var(--ns-line);background:var(--ns-panel-3);color:var(--ns-ink-2);cursor:pointer;
+}
+.listband .lh .clear-filter:hover{background:var(--ns-panel-2);color:var(--ns-ink)}
+.listband .lh .clear-filter.hidden{display:none}
+.listband .lh .mini-search[readonly]{cursor:text}
+
+/* native controls follow the theme, so a select's own list is never pale on pale */
+:root,[data-theme="light"]{color-scheme:light}
+[data-theme="dark"]{color-scheme:dark}
+
+select,.listband .lh #filterStatus{
+  background:var(--ns-panel-2);color:var(--ns-ink);border:1px solid var(--ns-line);
+}
+select option,select optgroup{
+  background:var(--ns-panel);color:var(--ns-ink);
+}
+select option:checked,select option:hover,select option:focus{
+  background:var(--ns-accent);color:var(--ns-accent-ink);
+}
+
+/* the work area sits on the same box as the hero: same left edge, same right edge, no inset */
+.work{margin:0;padding:0;gap:8px;min-width:0;width:auto;max-width:none;align-items:stretch}
+.work .listband,.work .paneswrap{margin:0;min-width:0}

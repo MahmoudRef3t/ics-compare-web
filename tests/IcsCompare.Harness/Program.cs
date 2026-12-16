@@ -156,6 +156,9 @@ ExpectFacet(issue, "check:CK_ST_ISSUE_AMT", FacetStatus.Changed);
 var arabic = result.Objects.First(o => o.Name == "إجراء_عربي");
 Check(arabic.Status == DiffStatus.Different, "Arabic-named procedure is compared and reported as different");
 
+// the whole plan, before any pass is filtered: used by the three fixture checks below
+var pass0 = ScriptGenerator.Generate(result, new ScriptOptions { IncludeDestructive = true }).Statements.ToList();
+
 // formatting only: no statement, no count, and it does not make the target dirty
 var wsOnly = result.Objects.First(o => o.Name == "SP_WS_ONLY");
 Check(wsOnly.Status == DiffStatus.FormattingOnly, "SP_WS_ONLY is formatting only, not a difference");
@@ -180,6 +183,23 @@ Check(result.Counts.Total == result.Objects.Count,
 Check(result.Counts.Total == result.Counts.Same + result.Counts.Different + result.Counts.FormattingOnly
         + result.Counts.OnlyInSource + result.Counts.OnlyInTarget + result.Counts.Failed,
     "the six states add up to the objects read");
+
+// ---- the three defects a real run on SQL Server 2008 found -------------------------------
+// (a) a procedure that reads a column the same script has to add: the column must be added first
+var colIdx = pass0.FindIndex(x => x.Text.Contains("ADD [OK_NO]", StringComparison.OrdinalIgnoreCase));
+var procIdx = pass0.FindIndex(x => x.Kind == "PROCEDURE" && x.ObjectName.EndsWith("SP_FIX_READS_OK", StringComparison.OrdinalIgnoreCase));
+Check(colIdx >= 0 && procIdx >= 0 && colIdx < procIdx,
+    $"the new column is added before the procedure that reads it ({colIdx} before {procIdx})");
+// (b) a column that already carries a default: the bound one is dropped before the new one is added
+var dropDef = pass0.FindIndex(x => x.Text.Contains("DROP CONSTRAINT [DF_FIX_OLD]", StringComparison.OrdinalIgnoreCase));
+var addDef = pass0.FindIndex(x => x.Text.Contains("ADD CONSTRAINT [DF_FIX_NEW]", StringComparison.OrdinalIgnoreCase));
+Check(dropDef >= 0 && addDef >= 0 && dropDef < addDef,
+    $"the default already bound on the column is dropped before the new one is added ({dropDef} before {addDef})");
+// (c) a procedure whose body holds a block comment with a GO inside it stays one batch
+var comments = pass0.Where(x => x.ObjectName.EndsWith("SP_FIX_COMMENTS", StringComparison.OrdinalIgnoreCase)).ToList();
+Check(comments.Count > 0, "the procedure with the block comment is in the script");
+Check(comments.All(x => SyncRunner.Batches(x.Text).Count == 1),
+    "a GO inside a block comment does not split the batch");
 
 var options = new ScriptOptions { IncludeDestructive = false };
 var pass1 = ScriptGenerator.Generate(result, options);

@@ -79,6 +79,11 @@ public static class ScriptGenerator
         var ordered = new List<ScriptStatement>();
         foreach (var group in SyncScript.Groups)
             ordered.AddRange(OrderByDependency(script.Statements.Where(s => s.Group == group), deps));
+        // Then by phase, and this is the fix for a real run: a CREATE PROCEDURE and the
+        // ALTER TABLE that adds the column it reads used to sit in different groups, so the
+        // procedure could run first and the server answered "Invalid column name". A stable sort
+        // keeps the dependency order inside each phase.
+        ordered = ordered.OrderBy(Phase).ToList();
         script.Statements.Clear();
         script.Statements.AddRange(ordered);
         return script;
@@ -130,6 +135,42 @@ public static class ScriptGenerator
                 if (!placed[i] && edges[i].Contains(next)) incoming[i]--;
         }
         return result;
+    }
+
+    /// <summary>
+    /// What has to exist before what. Drops of the things that point at a table go first, then the
+    /// table's own columns, then the keys and indexes over them, then views, then procedures,
+    /// functions and triggers (which the server compiles against the columns it can see), then
+    /// permissions.
+    /// </summary>
+    public static int Phase(ScriptStatement s)
+    {
+        if (s.Group == "Permissions") return 90;
+        if (s.Group == "Drop")
+            return s.Kind switch
+            {
+                "PROCEDURE" or "FUNCTION" or "TRIGGER" or "VIEW" => 10,
+                "INDEX" or "PRIMARY KEY" or "UNIQUE" or "FOREIGN KEY" or "CHECK" or "DEFAULT" => 12,
+                "TABLE" or "COLUMN" => 14,
+                _ => 16
+            };
+        return s.Kind switch
+        {
+            "TABLE" or "COLUMN" or "SEQUENCE" or "SYNONYM" => 20,
+            "DEFAULT" or "PRIMARY KEY" or "UNIQUE" or "FOREIGN KEY" or "CHECK" or "INDEX" => 30,
+            "VIEW" => 40,
+            "PROCEDURE" or "FUNCTION" or "TRIGGER" => 50,
+            _ => 60
+        };
+    }
+
+    /// <summary>The column a DEFAULT constraint is bound to, read from "DEFAULT (x) FOR [COL]".</summary>
+    private static string DefaultColumnOf(FacetDiff f)
+    {
+        var text = f.SourceText ?? f.TargetText ?? "";
+        var m = System.Text.RegularExpressions.Regex.Match(text, @"FOR\s+\[?([^\]]+?)\]?\s*$",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        return m.Success ? m.Groups[1].Value.Trim() : "";
     }
 
     private static void Add(SyncScript script, ScriptStatement st, ScriptOptions options)
@@ -399,13 +440,32 @@ public static class ScriptGenerator
                                 Group = "Index and keys", ObjectName = d.DisplayName, Kind = constraintType,
                                 Text = $"ALTER TABLE {table} DROP CONSTRAINT {col};\nGO"
                             }, options);
+                        if (constraintType == "DEFAULT")
+                        {
+                            // SQL Server refuses a second DEFAULT on a column ("Column already has a
+                            // DEFAULT bound to it"), so whatever default the target has on this column
+                            // goes first, even when its constraint name is a different one.
+                            var column = DefaultColumnOf(f);
+                            foreach (var old in d.Facets.Where(x =>
+                                         x.Name.StartsWith("default:", StringComparison.OrdinalIgnoreCase)
+                                         && !string.Equals(x.Name, f.Name, StringComparison.OrdinalIgnoreCase)
+                                         && string.Equals(DefaultColumnOf(x), column, StringComparison.OrdinalIgnoreCase)
+                                         && droppedDefaults.Add(x.Name)).ToList())
+                            {
+                                Add(script, new ScriptStatement
+                                {
+                                    Group = "Index and keys", ObjectName = d.DisplayName, Kind = "DEFAULT",
+                                    Text = $"ALTER TABLE {table} DROP CONSTRAINT {Quote(old.Name["default:".Length..])};\nGO"
+                                }, options);
+                            }
+                        }
                         Add(script, new ScriptStatement
                         {
                             Group = "Index and keys", ObjectName = d.DisplayName, Kind = constraintType,
                             Text = $"ALTER TABLE {table} ADD CONSTRAINT {col} {f.SourceText};\nGO"
                         }, options);
                     }
-                    else if (f.Status == FacetStatus.Removed && !droppedDefaults.Contains(f.Name))
+                    else if (f.Status == FacetStatus.Removed && droppedDefaults.Add(f.Name))
                         Add(script, new ScriptStatement
                         {
                             Group = "Index and keys", ObjectName = d.DisplayName, Kind = constraintType,

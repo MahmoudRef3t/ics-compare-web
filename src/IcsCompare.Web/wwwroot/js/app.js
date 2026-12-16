@@ -1190,6 +1190,7 @@
       } else {
         dc.textContent = shown === changed ? fmt(shown) + ' changed' : fmt(shown) + ' of ' + fmt(changed) + ' changed';
       }
+      paintFilterClear();
     }
     renderRows();
   }
@@ -1347,11 +1348,42 @@
     if (state.q) { state.q = ''; if (state.jobId) loadObjects(); }
   }
 
+  // The box starts read-only, so no browser or password manager can write into it: the attribute
+  // is dropped only when he focuses it himself. Nothing from the connection ever lands here.
+  (() => {
+    const el = $('search');
+    if (!el) return;
+    const open = () => el.removeAttribute('readonly');
+    el.addEventListener('focus', open);
+    el.addEventListener('mousedown', open);
+    el.addEventListener('touchstart', open, { passive: true });
+    el.addEventListener('blur', () => { if (!el.value) el.setAttribute('readonly', 'readonly'); });
+    setTimeout(clearUnaskedSearch, 2500);
+  })();
+
   $('search').addEventListener('input', (e) => {
     searchTyped = true;
     clearTimeout(window.__q);
     window.__q = setTimeout(() => { state.q = e.target.value.trim(); if (state.jobId) loadObjects(); }, 220);
   });
+
+  // A filtered list must say so, and must be one click away from showing everything again.
+  function paintFilterClear() {
+    const b = $('clearFilter');
+    if (!b) return;
+    const active = !!state.q || (state.status && state.status !== 'differences');
+    b.classList.toggle('hidden', !active);
+  }
+  const clearAll = () => {
+    state.q = '';
+    state.status = 'differences';
+    const s2 = $('search'); if (s2) { s2.value = ''; if (!s2.value) s2.setAttribute('readonly', 'readonly'); }
+    const f = $('filterStatus'); if (f) f.value = 'differences';
+    renderCounts(state.summary ? state.summary.kinds : []);
+    if (state.jobId) loadObjects();
+    paintFilterClear();
+  };
+  const cf = $('clearFilter'); if (cf) cf.addEventListener('click', clearAll);
 
   async function select(key, el) {
     state.selected = key;

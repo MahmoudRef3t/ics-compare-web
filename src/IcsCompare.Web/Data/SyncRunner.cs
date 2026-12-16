@@ -32,9 +32,77 @@ public static class SyncRunner
     private static readonly System.Text.RegularExpressions.Regex GoLine =
         new(@"(?im)^\s*GO\s*;?\s*$", System.Text.RegularExpressions.RegexOptions.Compiled);
 
-    /// <summary>Splits a generated statement on its own GO batch separators; SqlCommand cannot take them.</summary>
+    /// <summary>
+    /// Splits a generated statement on its own GO batch separators; SqlCommand cannot take them.
+    ///
+    /// A GO inside a block comment, a line comment or a literal is not a separator. Splitting there
+    /// cut a procedure in half mid-comment and the server answered "Missing end comment mark '*/'".
+    /// The scanner walks the text once, so a batch always leaves every comment and literal closed.
+    /// </summary>
     public static IReadOnlyList<string> Batches(string text)
-        => GoLine.Split(text ?? "").Select(b => b.Trim()).Where(b => b.Length > 0).ToList();
+    {
+        var batches = new List<string>();
+        if (string.IsNullOrEmpty(text)) return batches;
+        var current = new StringBuilder();
+        bool block = false, str = false, ident = false, quoted = false;
+        foreach (var line in text.Replace("\r\n", "\n").Replace('\r', '\n').Split('\n'))
+        {
+            // a separator only counts on a line of its own while nothing is open
+            if (!block && !str && !ident && !quoted && GoLine.IsMatch(line))
+            {
+                var done = current.ToString().Trim();
+                if (done.Length > 0) batches.Add(done);
+                current.Clear();
+                continue;
+            }
+            current.Append(line).Append('\n');
+            ScanLine(line, ref block, ref str, ref ident, ref quoted);
+        }
+        var tail = current.ToString().Trim();
+        if (tail.Length > 0) batches.Add(tail);
+        return batches;
+    }
+
+    /// <summary>
+    /// Tracks the comment and literal state across one line: -- to the end of the line, /* to */,
+    /// '...' with '' escapes, [...] and "...". Inside any of them nothing else is special.
+    /// </summary>
+    private static void ScanLine(string line, ref bool block, ref bool str, ref bool ident, ref bool quoted)
+    {
+        for (int i = 0; i < line.Length; i++)
+        {
+            var c = line[i];
+            if (block)
+            {
+                if (c == '*' && i + 1 < line.Length && line[i + 1] == '/') { block = false; i++; }
+                continue;
+            }
+            if (str)
+            {
+                if (c == '\'')
+                {
+                    if (i + 1 < line.Length && line[i + 1] == '\'') { i++; continue; }
+                    str = false;
+                }
+                continue;
+            }
+            if (ident)
+            {
+                if (c == ']') { if (i + 1 < line.Length && line[i + 1] == ']') { i++; continue; } ident = false; }
+                continue;
+            }
+            if (quoted)
+            {
+                if (c == '"') { if (i + 1 < line.Length && line[i + 1] == '"') { i++; continue; } quoted = false; }
+                continue;
+            }
+            if (c == '-' && i + 1 < line.Length && line[i + 1] == '-') return;   // comment to end of line
+            if (c == '/' && i + 1 < line.Length && line[i + 1] == '*') { block = true; i++; continue; }
+            if (c == '\'') { str = true; continue; }
+            if (c == '[') { ident = true; continue; }
+            if (c == '"') { quoted = true; continue; }
+        }
+    }
 
     public static string BuildScript(IEnumerable<ScriptStatement> statements, string header)
     {

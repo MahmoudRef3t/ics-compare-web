@@ -83,7 +83,13 @@
                         <option value="failed">failed</option>
                         <option value="formatting">formatting only</option>
                     </select>
-                    <input class="mini-search" id="search" placeholder="Search" autocomplete="off" spellcheck="false" />
+                    <span class="searchwrap">
+                        <input class="mini-search" id="search" placeholder="Search" type="text"
+                               name="q-object-filter" autocomplete="off" autocorrect="off" autocapitalize="off"
+                               spellcheck="false" readonly data-lpignore="true" data-1p-ignore="true"
+                               data-form-type="other" aria-label="Filter the object list by name" />
+                        <button type="button" class="clear-filter hidden" id="clearFilter" title="Clear the filter and show every object again">Clear</button>
+                    </span>
                 </div>
                 <div class="gh">
                     <label class="cbx" title="Tick every object in this list"><input type="checkbox" id="pickAll" /><span></span></label>

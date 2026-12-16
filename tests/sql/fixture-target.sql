@@ -162,3 +162,30 @@ BEGIN
     SELECT COUNT(*) AS CNT FROM dbo.[سجل_المخزون];
 END
 GO
+
+-- fixture: the same table without the column the source procedure reads
+IF OBJECT_ID('dbo.ST_FIX_COL','U') IS NULL
+    CREATE TABLE dbo.ST_FIX_COL (A int NOT NULL);
+GO
+IF OBJECT_ID('dbo.SP_FIX_READS_OK','P') IS NULL
+    EXEC('CREATE PROCEDURE dbo.SP_FIX_READS_OK AS SELECT 1');
+GO
+ALTER PROCEDURE dbo.SP_FIX_READS_OK AS
+BEGIN
+    SET NOCOUNT ON;
+    SELECT A FROM dbo.ST_FIX_COL;
+END
+GO
+-- fixture: a default already bound to the column, with another name and another value
+IF OBJECT_ID('dbo.ST_FIX_DEF','U') IS NULL
+    CREATE TABLE dbo.ST_FIX_DEF (ID int NOT NULL, FLAG bit NOT NULL CONSTRAINT DF_FIX_OLD DEFAULT ((1)));
+GO
+IF OBJECT_ID('dbo.SP_FIX_COMMENTS','P') IS NULL
+    EXEC('CREATE PROCEDURE dbo.SP_FIX_COMMENTS AS SELECT 1');
+GO
+ALTER PROCEDURE dbo.SP_FIX_COMMENTS AS
+BEGIN
+    SET NOCOUNT ON;
+    SELECT 2 AS N;
+END
+GO

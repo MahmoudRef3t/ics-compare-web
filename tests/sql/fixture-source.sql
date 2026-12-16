@@ -187,3 +187,36 @@ BEGIN
     SELECT COUNT(*) AS CNT FROM dbo.[سجل_المخزون];
 END
 GO
+
+-- fixture: a column the script has to add before the procedure that reads it
+IF OBJECT_ID('dbo.ST_FIX_COL','U') IS NULL
+    CREATE TABLE dbo.ST_FIX_COL (A int NOT NULL, OK_NO int NULL);
+GO
+IF OBJECT_ID('dbo.SP_FIX_READS_OK','P') IS NULL
+    EXEC('CREATE PROCEDURE dbo.SP_FIX_READS_OK AS SELECT 1');
+GO
+ALTER PROCEDURE dbo.SP_FIX_READS_OK AS
+BEGIN
+    SET NOCOUNT ON;
+    SELECT A, OK_NO FROM dbo.ST_FIX_COL;
+END
+GO
+-- fixture: a DEFAULT constraint whose name and value differ on the target
+IF OBJECT_ID('dbo.ST_FIX_DEF','U') IS NULL
+    CREATE TABLE dbo.ST_FIX_DEF (ID int NOT NULL, FLAG bit NOT NULL CONSTRAINT DF_FIX_NEW DEFAULT ((0)));
+GO
+-- fixture: a block comment with a GO line inside it, and a line comment
+IF OBJECT_ID('dbo.SP_FIX_COMMENTS','P') IS NULL
+    EXEC('CREATE PROCEDURE dbo.SP_FIX_COMMENTS AS SELECT 1');
+GO
+ALTER PROCEDURE dbo.SP_FIX_COMMENTS AS
+/*
+GO
+   this GO is inside a comment: it is not a batch separator
+*/
+BEGIN
+    SET NOCOUNT ON;
+    -- a line comment that also mentions GO
+    SELECT 1 AS N;
+END
+GO
