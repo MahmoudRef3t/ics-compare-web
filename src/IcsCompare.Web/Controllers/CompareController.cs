@@ -34,6 +34,28 @@ public sealed class CompareController : Controller
         });
     }
 
+    /// <summary>The saved connections rail. Passwords never leave the server.</summary>
+    [HttpGet("api/connections")]
+    public IActionResult Connections()
+        => Json(new
+        {
+            protection = _credentials.Protection,
+            connections = _credentials.List().Select(c => new
+            {
+                id = c.Id, server = c.Server, auth = c.Auth, user = c.UserName, database = c.Database,
+                lastUsed = c.LastUsedUtc
+            })
+        });
+
+    [HttpPost("api/connections/forget")]
+    public IActionResult ForgetConnection([FromBody] ForgetId request)
+    {
+        _credentials.Forget(request.Id ?? "");
+        return Json(new { ok = true });
+    }
+
+    public sealed record ForgetId(string? Id);
+
     [HttpPost("api/connection/forget")]
     public IActionResult Forget()
     {
@@ -71,12 +93,16 @@ public sealed class CompareController : Controller
 
     private void SaveRemembered(ConnectionRequest request, ConnectionRequest resolved)
     {
+        var auth = request.UseWindowsAuth ? "windows" : "sql";
+        var user = request.UserName.Trim();
+        var earlier = _credentials.Find(request.Server.Trim(), auth, user);
         _credentials.Save(new StoredConnection
         {
             Server = request.Server.Trim(),
-            Auth = request.UseWindowsAuth ? "windows" : "sql",
-            UserName = request.UserName.Trim(),
-            Password = request.UseWindowsAuth ? "" : resolved.Password
+            Auth = auth,
+            UserName = user,
+            Password = request.UseWindowsAuth ? "" : resolved.Password,
+            Database = string.IsNullOrWhiteSpace(request.Database) ? (earlier?.Database ?? "") : request.Database.Trim()
         });
     }
 
@@ -132,7 +158,17 @@ public sealed class CompareController : Controller
         if (Environment.GetEnvironmentVariable("ICSCMPARE_DEMO") != "1") return NotFound();
         // demo only: put a credential in the real store so the "saved password" state can be shown
         if (seed)
-            _credentials.Save(new StoredConnection { Server = @"SRV-ERP01\MAIN", Auth = "sql", UserName = "sa", Password = "demo-only-not-a-real-password" });
+        {
+            // demo only: sample rows for the saved-connections rail and the "saved password" state
+            foreach (var (db, minutesAgo) in new[] { ("erp_prod", 2), ("erp_staging", 5), ("erp_archive", 1400) })
+            {
+                _credentials.Save(new StoredConnection
+                {
+                    Server = @"SRV-ERP01\MAIN", Auth = "sql", UserName = "sa", Database = db,
+                    Password = "demo-only-not-a-real-password", LastUsedUtc = DateTime.UtcNow.AddMinutes(-minutesAgo)
+                });
+            }
+        }
         var (source, target) = DemoData.Build();
         var job = _jobs.Create(source.Server + " / " + source.Database, target.Server + " / " + target.Database);
         job.IsDemo = true;
@@ -217,14 +253,20 @@ public sealed class CompareController : Controller
         if (!string.IsNullOrWhiteSpace(q))
             items = items.Where(o => o.Name.Contains(q, StringComparison.OrdinalIgnoreCase) || o.Schema.Contains(q, StringComparison.OrdinalIgnoreCase));
 
-        var list = items.Take(2000).Select(o => new
+        var list = items.Take(2000).Select(o =>
         {
-            key = o.Key,
-            kind = o.Kind.ToString(),
-            schema = o.Schema,
-            name = o.Name,
-            status = StatusWord(o.Status),
-            summary = o.Summary
+            var (plus, minus) = Counts(o);
+            return new
+            {
+                key = o.Key,
+                kind = o.Kind.ToString(),
+                schema = o.Schema,
+                name = o.Name,
+                status = StatusWord(o.Status),
+                summary = o.Summary,
+                plus,
+                minus
+            };
         });
         return Json(new { count = items.Count(), items = list });
     }
@@ -275,7 +317,6 @@ public sealed class CompareController : Controller
         var options = new ScriptOptions
         {
             IncludeDestructive = destructive,
-            TargetSupportsCreateOrAlter = (job.Target?.MajorVersion ?? 16) >= 13,
             OnlyKeys = string.IsNullOrWhiteSpace(only) ? null : only.Split(',').ToHashSet(StringComparer.OrdinalIgnoreCase)
         };
         var script = ScriptGenerator.Generate(job.Result, options);
@@ -297,13 +338,26 @@ public sealed class CompareController : Controller
     // ---- sync stage -------------------------------------------------------------------------
     public sealed record SyncExecuteRequest(ConnectionRequest? Target, int[]? Indices, bool SimulateFailure = false);
 
+    /// <summary>Nothing is written and no transaction is opened: the objects are named for the user.</summary>
+    private JsonResult Refused(IReadOnlyList<PreflightConflict> conflicts)
+        => Json(new
+        {
+            ok = false,
+            refused = true,
+            error = "Refused before running: " + conflicts.Count +
+                    (conflicts.Count == 1 ? " statement would create an object" : " statements would create objects") +
+                    " that already exist on the target: " +
+                    string.Join(", ", conflicts.Select(c => c.ObjectName)) +
+                    ". Nothing was written and no transaction was opened.",
+            conflicts = conflicts.Select(c => new { index = c.Index, kind = c.Kind, objectName = c.ObjectName })
+        });
+
     private (List<ScriptStatement> Ordered, SyncScript Script)? SyncFor(CompareJob? job)
     {
         if (job?.Result == null) return null;
         var options = new ScriptOptions
         {
-            IncludeDestructive = true,
-            TargetSupportsCreateOrAlter = (job.Target?.MajorVersion ?? 16) >= 13
+            IncludeDestructive = true
         };
         var script = ScriptGenerator.Generate(job.Result, options);
         var ordered = SyncScript.Groups
@@ -356,6 +410,13 @@ public sealed class CompareController : Controller
 
         if (job!.IsDemo)
         {
+            // the same pre-flight the real run does, against the target snapshot the comparison read
+            var demoExisting = new HashSet<string>(
+                job.Result.Target.Objects.Values.Select(o => o.Schema + "." + o.Name), StringComparer.OrdinalIgnoreCase);
+            var demoConflicts = SyncRunner.Conflicts(
+                chosen.Where(c => SchemaStatementGuard.FirstVerb(c.Statement.Text) == "CREATE"), demoExisting);
+            if (demoConflicts.Count > 0) return Refused(demoConflicts);
+
             // demo mode has no server to write to: the script file is real, the execution is not
             var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
             var text = SyncRunner.BuildScript(chosen.Select(c => c.Statement),
@@ -419,6 +480,22 @@ public sealed class CompareController : Controller
             return Json(new { ok = false, error = "The target connection is required to execute." });
         var target = Resolve(request.Target);
 
+        IReadOnlyList<PreflightConflict> conflicts;
+        try
+        {
+            conflicts = await SyncRunner.PreflightAsync(target, chosen);
+        }
+        catch (Exception ex)
+        {
+            return Json(new
+            {
+                ok = false,
+                refused = true,
+                error = "The target could not be checked before running, so nothing was executed: " + ex.Message
+            });
+        }
+        if (conflicts.Count > 0) return Refused(conflicts);
+
         SyncRunResult result;
         try
         {
@@ -440,8 +517,49 @@ public sealed class CompareController : Controller
             statements = result.Statements,
             error = result.Error,
             lineNumber = result.LineNumber,
-            serverMessage = result.ServerMessage
+            serverMessage = result.ServerMessage,
+            cause = result.Cause,
+            hint = result.Hint
         });
+    }
+
+    /// <summary>
+    /// What the + and - columns show: parts (facets) or code lines the source has that the target
+    /// does not, and the other way round.
+    /// </summary>
+    private static (int Plus, int Minus) Counts(ObjectDiff o)
+    {
+        if (o.Kind is ObjectKind.Procedure or ObjectKind.View or ObjectKind.Function or ObjectKind.Trigger)
+        {
+            var source = o.Facets.FirstOrDefault(f => f.Name == "definition")?.SourceText;
+            var target = o.Facets.FirstOrDefault(f => f.Name == "definition")?.TargetText;
+            if (o.Status == DiffStatus.OnlyInSource) return (Lines(source), 0);
+            if (o.Status == DiffStatus.OnlyInTarget) return (0, Lines(target));
+            return LinesDiff(source, target);
+        }
+        var plus = o.Facets.Count(f => f.Status == FacetStatus.Added);
+        var minus = o.Facets.Count(f => f.Status == FacetStatus.Removed);
+        if (o.Status == DiffStatus.OnlyInSource && plus == 0 && minus == 0) plus = 1;
+        if (o.Status == DiffStatus.OnlyInTarget && plus == 0 && minus == 0) minus = 1;
+        return (plus, minus);
+    }
+
+    private static int Lines(string? text)
+        => string.IsNullOrWhiteSpace(text) ? 0 : text.Split('\n').Count(l => l.Trim().Length > 0);
+
+    private static (int Plus, int Minus) LinesDiff(string? source, string? target)
+    {
+        var a = string.IsNullOrWhiteSpace(source) ? Array.Empty<string>() : source.Split('\n').Select(l => l.TrimEnd()).Where(l => l.Length > 0).ToArray();
+        var b = string.IsNullOrWhiteSpace(target) ? Array.Empty<string>() : target.Split('\n').Select(l => l.TrimEnd()).Where(l => l.Length > 0).ToArray();
+        var counts = new Dictionary<string, int>(StringComparer.Ordinal);
+        foreach (var line in b) counts[line] = counts.GetValueOrDefault(line) + 1;
+        var plus = 0;
+        foreach (var line in a)
+        {
+            if (counts.TryGetValue(line, out var n) && n > 0) counts[line] = n - 1;
+            else plus++;
+        }
+        return (plus, counts.Values.Sum());
     }
 
     private static string StatusWord(DiffStatus s) => s switch

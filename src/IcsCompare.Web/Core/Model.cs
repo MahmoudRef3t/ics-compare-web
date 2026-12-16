@@ -34,6 +34,9 @@ public sealed class SchemaObject
     public Dictionary<string, string> FacetGroups { get; } = new(StringComparer.OrdinalIgnoreCase);
     /// Ordinal for facets where position matters (columns). Never part of the compared text.
     public Dictionary<string, int> FacetOrder { get; } = new(StringComparer.OrdinalIgnoreCase);
+    /// Objects this one refers to, as "schema.name" lower-cased, from sys.sql_expression_dependencies.
+    /// The script is ordered by these so a dependent object is never created before what it needs.
+    public List<string> DependsOn { get; } = new();
 
     public void SetDefinition(string raw, bool ignoreFormatting)
     {

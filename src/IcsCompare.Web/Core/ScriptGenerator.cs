@@ -6,7 +6,6 @@ namespace IcsCompare.Web.Core;
 public sealed class ScriptOptions
 {
     public bool IncludeDestructive { get; set; }
-    public bool TargetSupportsCreateOrAlter { get; set; } = true;
     public HashSet<string>? OnlyKeys { get; set; }
 }
 
@@ -18,6 +17,10 @@ public sealed class ScriptStatement
     public required string Text { get; init; }
     public bool Destructive { get; init; }
     public string? Note { get; init; }
+    /// Schema and bare name of the object a CREATE statement would bring into being, so the
+    /// pre-flight check can look it up on the target before anything runs.
+    public string? Schema { get; init; }
+    public string? Name { get; init; }
 }
 
 public sealed class SyncScript
@@ -42,6 +45,15 @@ public static class ScriptGenerator
             .ThenBy(d => d.Name, StringComparer.OrdinalIgnoreCase)
             .ToList();
 
+        // SQL Server cannot hold an identifier longer than 128 characters: say so here rather than
+        // let the server refuse a generated statement mid-run.
+        foreach (var tooLong in diffs.Where(d => d.Schema.Length > 128 || d.Name.Length > 128).ToList())
+        {
+            script.Warnings.Add(tooLong.DisplayName +
+                ": identifier longer than 128 characters, which SQL Server cannot hold; skipped");
+            diffs.Remove(tooLong);
+        }
+
         foreach (var d in diffs)
         {
             switch (d.Kind)
@@ -53,7 +65,65 @@ public static class ScriptGenerator
                 default: AddCodeObject(script, d, options); break;
             }
         }
+
+        // Order by real dependency inside each group: a view over a view, a procedure over the
+        // function it calls. Without this the server answers "invalid object name" on a real database.
+        var deps = result.Source.Objects.Values
+            .ToDictionary(o => o.DisplayName.ToLowerInvariant(), o => (IReadOnlyList<string>)o.DependsOn);
+        var ordered = new List<ScriptStatement>();
+        foreach (var group in SyncScript.Groups)
+            ordered.AddRange(OrderByDependency(script.Statements.Where(s => s.Group == group), deps));
+        script.Statements.Clear();
+        script.Statements.AddRange(ordered);
         return script;
+    }
+
+    /// <summary>
+    /// Stable topological sort of the statements in one group, using the server's dependency edges.
+    /// Objects with no edge keep their incoming order; a cycle keeps the incoming order for its members
+    /// instead of throwing, so a badly recorded catalog can never hang or empty the script.
+    /// </summary>
+    public static List<ScriptStatement> OrderByDependency(
+        IEnumerable<ScriptStatement> statements, IReadOnlyDictionary<string, IReadOnlyList<string>> dependsOn)
+    {
+        var list = statements.ToList();
+        if (list.Count < 2) return list;
+
+        var position = new Dictionary<string, int>(StringComparer.OrdinalIgnoreCase);
+        for (int i = 0; i < list.Count; i++)
+            position.TryAdd(list[i].ObjectName, i);
+
+        var edges = new List<HashSet<int>>();
+        var incoming = new int[list.Count];
+        for (int i = 0; i < list.Count; i++)
+        {
+            edges.Add(new HashSet<int>());
+            var name = list[i].ObjectName.ToLowerInvariant();
+            if (!dependsOn.TryGetValue(name, out var deps)) continue;
+            foreach (var dep in deps)
+            {
+                if (position.TryGetValue(dep, out var j) && j != i && edges[i].Add(j)) incoming[i]++;
+            }
+        }
+
+        var result = new List<ScriptStatement>(list.Count);
+        var placed = new bool[list.Count];
+        while (result.Count < list.Count)
+        {
+            var next = -1;
+            for (int i = 0; i < list.Count; i++)
+                if (!placed[i] && incoming[i] == 0) { next = i; break; }
+            if (next < 0)
+            {
+                for (int i = 0; i < list.Count; i++)
+                    if (!placed[i]) { next = i; break; }
+            }
+            placed[next] = true;
+            result.Add(list[next]);
+            for (int i = 0; i < list.Count; i++)
+                if (!placed[i] && edges[i].Contains(next)) incoming[i]--;
+        }
+        return result;
     }
 
     private static void Add(SyncScript script, ScriptStatement st, ScriptOptions options)
@@ -95,18 +165,26 @@ public static class ScriptGenerator
             return;
         }
 
+        // The comparison row decides the verb, not a second lookup that could disagree with the
+        // counters. An object the target already has must be ALTERed: a plain CREATE on it fails the
+        // whole transaction with "There is already an object named ...". CREATE OR ALTER is not used,
+        // because the target may be older than SQL Server 2016 SP1.
+        var existsOnTarget = d.Status == DiffStatus.Different;
         Add(script, new ScriptStatement
         {
-            Group = d.Status == DiffStatus.OnlyInSource ? "Create" : "Alter",
+            Group = existsOnTarget ? "Alter" : "Create",
             ObjectName = d.DisplayName,
             Kind = word,
-            Text = RewriteHeader(definition, word, options.TargetSupportsCreateOrAlter) + "\nGO"
+            Schema = d.Schema,
+            Name = d.Name,
+            Text = RewriteHeader(definition, word, existsOnTarget) + "\nGO"
         }, options);
     }
 
     /// Rewrites the module header for the target, tolerating leading comments:
     /// a module read back from SQL Server can start with the comment lines that sat above CREATE.
-    private static string RewriteHeader(string definition, string kind, bool createOrAlter)
+    /// <paramref name="existsOnTarget"/> picks ALTER (the object is there) or CREATE (it is not).
+    private static string RewriteHeader(string definition, string kind, bool existsOnTarget)
     {
         var text = definition.TrimStart();
         var comments = new StringBuilder();
@@ -130,9 +208,9 @@ public static class ScriptGenerator
             }
             break;
         }
-        var match = Regex.Match(text, @"^CREATE\s+(OR\s+ALTER\s+)?(PROC(EDURE)?|VIEW|FUNCTION|TRIGGER)\b", RegexOptions.IgnoreCase);
+        var match = Regex.Match(text, @"^(CREATE(\s+OR\s+ALTER)?|ALTER)\s+(PROC(EDURE)?|VIEW|FUNCTION|TRIGGER)\b", RegexOptions.IgnoreCase);
         if (!match.Success) return "-- WARNING: header not recognised, review before running\n" + definition;
-        var head = createOrAlter ? "CREATE OR ALTER " + kind : "CREATE " + kind;
+        var head = existsOnTarget ? "ALTER " + kind : "CREATE " + kind;
         return comments + head + text[match.Length..];
     }
 
@@ -165,6 +243,7 @@ public static class ScriptGenerator
             Add(script, new ScriptStatement
             {
                 Group = "Create", ObjectName = d.DisplayName, Kind = "TABLE", Text = text,
+                Schema = d.Schema, Name = d.Name,
                 Note = "columns only; keys and indexes follow in their own group"
             }, options);
             // fall through: the columns are in the CREATE, but the keys, foreign keys and indexes
@@ -350,6 +429,7 @@ public static class ScriptGenerator
             {
                 Group = d.Status == DiffStatus.OnlyInSource ? "Create" : "Alter",
                 ObjectName = d.DisplayName, Kind = "SEQUENCE", Text = text + "\nGO",
+                Schema = d.Schema, Name = d.Name,
                 Note = d.Status == DiffStatus.OnlyInSource ? null : "ALTER SEQUENCE keeps the current value; RESTART WITH moves it"
             }, options);
         }
@@ -381,6 +461,7 @@ public static class ScriptGenerator
         {
             Group = d.Status == DiffStatus.OnlyInSource ? "Create" : "Alter",
             ObjectName = d.DisplayName, Kind = "SYNONYM",
+            Schema = d.Schema, Name = d.Name,
             Text = $"DROP SYNONYM IF EXISTS {name};\nGO\nCREATE SYNONYM {name} FOR {target};\nGO"
         }, options);
     }

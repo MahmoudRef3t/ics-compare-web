@@ -134,6 +134,7 @@ WHERE o.is_ms_shipped = 0
             await ReadSequencesAsync(conn, snapshot, objects, ct);
             await ReadSynonymsAsync(conn, snapshot, objects, ct);
             await ReadPermissionsAsync(conn, snapshot, ct);
+            await ReadDependenciesAsync(conn, snapshot, ct);
         }
         catch (Exception ex)
         {
@@ -148,6 +149,48 @@ WHERE o.is_ms_shipped = 0
         var finalKinds = snapshot.Objects.Values.GroupBy(o => o.Kind).ToDictionary(g => g.Key, g => g.Count());
         progress?.Report(new ReadProgress(side, "done", snapshot.Objects.Count, snapshot.Objects.Count, snapshot.Stats.ObjectsFailed, null, finalKinds));
         return snapshot;
+    }
+
+    /// <summary>
+    /// Real dependency edges, straight from the server's own catalog. The generator orders the script
+    /// by these: a view over a view, a procedure over a function, or a table before the view that reads it.
+    /// </summary>
+    private static async Task ReadDependenciesAsync(SqlConnection conn, DatabaseSnapshot snapshot, CancellationToken ct)
+    {
+        const string sql = @"
+SELECT LOWER(rs.name + '.' + ro.name) AS obj,
+       LOWER(ISNULL(d.referenced_schema_name, 'dbo') + '.' + d.referenced_entity_name) AS dep
+  FROM sys.sql_expression_dependencies d
+  JOIN sys.objects ro ON ro.object_id = d.referencing_id
+  JOIN sys.schemas rs ON rs.schema_id = ro.schema_id
+ WHERE d.referenced_id IS NOT NULL
+   AND d.referenced_entity_name IS NOT NULL";
+        SqlGuard.AssertReadOnly(sql);
+        var byName = new Dictionary<string, List<SchemaObject>>(StringComparer.OrdinalIgnoreCase);
+        foreach (var o in snapshot.Objects.Values)
+        {
+            var key = o.DisplayName.ToLowerInvariant();
+            if (!byName.TryGetValue(key, out var list)) byName[key] = list = new List<SchemaObject>();
+            list.Add(o);
+        }
+        try
+        {
+            await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 60 };
+            await using var r = await cmd.ExecuteReaderAsync(ct);
+            while (await r.ReadAsync(ct))
+            {
+                if (await r.IsDBNullAsync(0, ct) || await r.IsDBNullAsync(1, ct)) continue;
+                var obj = await r.GetFieldValueAsync<string>(0, ct);
+                var dep = await r.GetFieldValueAsync<string>(1, ct);
+                if (obj == null || dep == null) continue;
+                if (byName.TryGetValue(obj, out var targets))
+                    foreach (var t in targets) t.DependsOn.Add(dep);
+            }
+        }
+        catch
+        {
+            // a server that refuses the dependency catalog still compares; the script just keeps type order
+        }
     }
 
     private static async Task<Dictionary<int, string>> ReadDefinitionsAsync(string cs, List<int> ids, CancellationToken ct)

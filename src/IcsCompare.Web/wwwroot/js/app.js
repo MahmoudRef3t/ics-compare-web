@@ -187,8 +187,9 @@
     el.textContent = s.db ? s.server + ' / ' + s.db : 'No database selected';
     const cdb = $('cdb' + cap(k));
     if (cdb) cdb.innerHTML = s.db
-      ? '<span>' + esc(s.server) + '</span><b>' + esc(s.db) + '</b>'
-      : '<b>no database yet</b>';
+      ? '<span class="srvname">' + esc(s.server) + '</span><b>' + esc(s.db) + '</b>'
+      : '<span class="srvname">' + esc(s.server || 'no server') + '</span><b>no database yet</b>';
+    paintStatus();
     el.classList.toggle('has', !!s.db);
     updateCompareState();
   }
@@ -284,9 +285,14 @@
   async function loadSummary() {
     const r = await fetch('api/summary/' + state.jobId);
     const s = await r.json();
-    document.querySelector('.conns').classList.add('compact');
     $('summary').classList.remove('hide');
     $('viewTabs').classList.remove('hide');
+    $('treeSource').classList.remove('hide');
+    $('treeTarget').classList.remove('hide');
+    $('formSource').classList.add('hide');
+    $('formTarget').classList.add('hide');
+    $('progSource').classList.add('hide');
+    $('progTarget').classList.add('hide');
     syncState.loaded = false;
     $('cSame').textContent = fmt(s.counts.same);
     $('cDiff').textContent = fmt(s.counts.different);
@@ -296,7 +302,15 @@
     $('cTotal').textContent = fmt(s.counts.total);
     $('stateSource').textContent = 'read in ' + (s.readMs / 1000).toFixed(1) + ' s';
     $('stateTarget').textContent = 'compared in ' + (s.compareMs / 1000).toFixed(2) + ' s';
-    renderRail(s.kinds);
+    $('tabDiffCount').textContent = fmt(s.counts.different + s.counts.onlySource + s.counts.onlyTarget + s.counts.failed);
+    $('lowMeta').textContent = fmt(s.counts.total) + ' objects \u00b7 ' + (s.compareMs / 1000).toFixed(2) + ' s';
+    $('dockTarget').textContent = sides.tgt.db ? 'target ' + sides.tgt.server + ' / ' + sides.tgt.db : '';
+    $('statusLast').textContent = 'Comparison finished in ' + (s.compareMs / 1000).toFixed(2) + ' s \u00b7 ' +
+      fmt(s.counts.different) + ' different, ' + fmt(s.counts.onlySource) + ' missing in target, ' +
+      fmt(s.counts.onlyTarget) + ' extra in target';
+    renderTrees(s.kinds);
+    renderFilter(s.kinds);
+    if (!syncState.loaded) loadSync();
     updateCompareState();
     if (!state.kind) { const first = s.kinds.find((k) => k.count > 0); if (first) state.kind = first.kind; }
     if (!pageQuery.get('demo')) loadObjects();
@@ -310,20 +324,39 @@
       '<div class="mini"><i style="width:100%;background:var(--accent);opacity:.35"></i></div></div>').join('');
   }
 
-  function renderRail(kinds) {
-    const rows = kinds.filter((k) => k.count > 0).map((k) => {
-      const total = k.same + k.different + k.onlySource + k.onlyTarget + k.failed || 1;
-      const seg = (n, c) => (n ? '<i style="width:' + (n / total * 100) + '%;background:var(--' + c + ')"></i>' : '');
-      return '<div class="rail-row ' + (state.kind === k.kind ? 'on' : '') + '" data-kind="' + k.kind + '">' +
-        '<div class="rr-top"><span class="rr-name">' + k.kind + 's</span><span class="rr-n">' + fmt(k.count) + '</span></div>' +
-        '<div class="mini">' + seg(k.same, 'same') + seg(k.different, 'diff') + seg(k.onlySource, 'src') + seg(k.onlyTarget, 'tgt') + seg(k.failed, 'fail') + '</div></div>';
-    }).join('');
-    $('railRows').innerHTML = rows || '<div style="padding:0 16px;font-size:12px;color:var(--muted)">No objects.</div>';
-    [...$('railRows').querySelectorAll('.rail-row')].forEach((el) => el.addEventListener('click', () => {
+  // the two object trees: one per side, type rows with their counts, the open type expanded
+  let lastKinds = [];
+  let treeChildren = { src: {}, tgt: {} };
+  const kindOrder = ['Table', 'View', 'Procedure', 'Function', 'Trigger', 'Sequence', 'Synonym', 'Permission'];
+
+  function renderTrees(kinds) {
+    if (kinds) lastKinds = kinds;
+    const sorted = [...lastKinds].sort((a, b) => kindOrder.indexOf(a.kind) - kindOrder.indexOf(b.kind));
+    const draw = (side) => {
+      const rows = sorted.filter((k) => k.count > 0).map((k) => {
+        const open = state.kind === k.kind;
+        return '<div class="trow ' + (open ? 'on' : '') + '" data-kind="' + esc(k.kind) + '">' +
+          '<span class="caret">' + (open ? '\u25be' : '\u25b8') + '</span>' + esc(k.kind) + 's' +
+          '<span class="n">' + fmt(k.count) + '</span></div>' + (open ? (treeChildren[side][k.kind] || '') : '');
+      }).join('');
+      return rows || '<div class="more">Nothing read yet.</div>';
+    };
+    $('treeSource').innerHTML = draw('src');
+    $('treeTarget').innerHTML = draw('tgt');
+    [...document.querySelectorAll('#treeSource .trow, #treeTarget .trow')].forEach((el) => el.addEventListener('click', () => {
       state.kind = el.dataset.kind; state.selected = null;
-      [...$('railRows').querySelectorAll('.rail-row')].forEach((r) => r.classList.toggle('on', r === el));
+      $('filterKind').value = state.kind;
       loadObjects();
     }));
+    [...document.querySelectorAll('#treeSource .orow, #treeTarget .orow')].forEach((el) =>
+      el.addEventListener('click', () => select(el.dataset.key, el)));
+  }
+
+  function renderFilter(kinds) {
+    const sorted = [...kinds].sort((a, b) => kindOrder.indexOf(a.kind) - kindOrder.indexOf(b.kind));
+    $('filterKind').innerHTML = '<option value="">all types</option>' +
+      sorted.filter((k) => k.count > 0).map((k) => '<option value="' + esc(k.kind) + '">' + esc(k.kind) + ' (' + fmt(k.count) + ')</option>').join('');
+    $('filterKind').value = state.kind || '';
   }
 
   let listToken = 0;
@@ -342,9 +375,24 @@
     }
     $('rows').innerHTML = j.items.map((o) =>
       '<div class="row ' + (state.selected === o.key ? 'on' : '') + '" data-key="' + esc(o.key) + '">' +
-      '<span class="nm"><span class="sch">' + esc(o.schema) + '.</span>' + esc(o.name) + '</span>' +
+      '<span class="nm" title="' + esc(o.summary || '') + '"><span class="sch">' + esc(o.schema) + '.</span>' + esc(o.name) + '</span>' +
+      '<span class="typ">' + esc(o.kind) + '</span>' +
       '<span class="chip ' + chipClass(o.status) + '">' + label(o.status) + '</span>' +
-      '<span class="sum">' + esc(o.summary || '') + '</span></div>').join('');
+      '<span class="num plus">' + (o.plus ? '+' + fmt(o.plus) : '') + '</span>' +
+      '<span class="num minus">' + (o.minus ? '\u2212' + fmt(o.minus) : '') + '</span></div>').join('');
+
+    // the open type's children, per side: what only the source has never shows under the target
+    const children = (side) => {
+      const rows = j.items
+        .filter((o) => side === 'src' ? o.status !== 'onlytarget' : o.status !== 'onlysource')
+        .slice(0, 40)
+        .map((o) => '<div class="orow ' + (state.selected === o.key ? 'on' : '') + '" data-key="' + esc(o.key) + '">' +
+          '<span class="sch">' + esc(o.schema) + '.</span>' + esc(o.name) +
+          '<span class="pm">' + (side === 'src' && o.plus ? '+' + o.plus : side === 'tgt' && o.minus ? '\u2212' + o.minus : '') + '</span></div>').join('');
+      return rows + (j.items.length > 40 ? '<div class="more">' + fmt(j.items.length - 40) + ' more ' + esc(state.kind || '') + 's</div>' : '');
+    };
+    treeChildren = { src: { [state.kind]: children('src') }, tgt: { [state.kind]: children('tgt') } };
+    renderTrees();
     [...$('rows').querySelectorAll('.row')].forEach((el) => el.addEventListener('click', () => select(el.dataset.key, el)));
   }
 
@@ -457,10 +505,13 @@
   const syncState = { items: [], selected: new Set(), loaded: false };
 
   function showView(v) {
-    [...$('viewTabs').children].forEach((b) => b.classList.toggle('on', b.dataset.view === v));
-    $('syncView').classList.toggle('hide', v !== 'sync');
-    document.querySelector('.work').classList.toggle('hide', v === 'sync');
-    if (v === 'sync' && !syncState.loaded) loadSync();
+    [...$('viewTabs').querySelectorAll('[data-view]')].forEach((b) => b.classList.toggle('on', b.dataset.view === v));
+    $('paneObjects').classList.toggle('hide', v !== 'objects');
+    $('paneLog').classList.toggle('hide', v !== 'log');
+    $('paneDetail').classList.toggle('hide', v !== 'detail');
+    document.querySelector('.lowbody').classList.toggle('dock-wide', v === 'sync');
+    $('syncView').classList.remove('hide');
+    if ((v === 'sync' || v === 'log') && !syncState.loaded) loadSync();
   }
   $('viewTabs').addEventListener('click', (e) => {
     const b = e.target.closest('[data-view]');
@@ -571,6 +622,12 @@
     const paths = '<div class="paths">rollback script: ' + esc(j.rollbackFile || 'not written') +
       (j.logFile ? '<br>execution log: ' + esc(j.logFile) : '') + '</div>';
     el.innerHTML = head + err + rowsWrap + paths;
+    $('logBody').innerHTML = '<div class="log-head">' + (j.ok ? 'Committed' : 'Rolled back') +
+      ' \u00b7 ' + (j.statements.length) + ' statements \u00b7 ' + (j.elapsedMs || 0) + ' ms' +
+      (j.simulated ? ' \u00b7 sample run' : '') + '</div>' +
+      (j.cause ? '<div class="paths">' + esc(j.cause) + (j.hint ? ' \u2014 ' + esc(j.hint) : '') + '</div>' : '') +
+      rowsWrap + paths +
+      (j.ok ? '<div class="paths"><span class="good">Comparison refreshed</span></div>' : '');
   }
 
   async function startDemo(kind) {
@@ -597,6 +654,241 @@
     if (row) await select(row.dataset.key, row);
     if (kind === 'script') await openScript();
   }
+
+  // ---- saved connections rail --------------------------------------------------------------
+  let savedConnections = [];
+
+  async function loadSavedConnections() {
+    try {
+      const r = await fetch('api/connections');
+      if (!r.ok) return;
+      const j = await r.json();
+      savedConnections = j.connections || [];
+      if (j.protection) {
+        $('railProtect').textContent = 'Passwords encrypted with ' + j.protection + '.';
+        $('credNote').textContent = 'The password is remembered on this machine, encrypted with ASP.NET Core Data Protection (' +
+          j.protection + '). It is never stored in plain text, never logged, and never sent back to this page.';
+      }
+      renderSavedConnections();
+    } catch { /* the rail is a convenience: the cards still work without it */ }
+  }
+
+  function renderSavedConnections() {
+    const q = ($('railSearch').value || '').toLowerCase();
+    const rows = savedConnections.filter((c) =>
+      !q || (c.server + ' ' + c.database + ' ' + c.user).toLowerCase().includes(q));
+    $('railRows').innerHTML = rows.length ? rows.map((c) => {
+      const when = c.lastUsed ? new Date(c.lastUsed).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
+      const auth = c.auth === 'windows' ? 'Windows auth' : 'SQL auth';
+      const here = (sides.src.server === c.server && sides.src.db === c.database) ||
+                   (sides.tgt.server === c.server && sides.tgt.db === c.database);
+      return '<button type="button" class="srow2 ' + (here ? 'on' : '') + '" data-server="' + esc(c.server) + '" data-user="' + esc(c.user) +
+        '" data-auth="' + esc(c.auth) + '" data-db="' + esc(c.database) + '">' +
+        '<span class="n"><i></i>' + esc(c.database || c.server) + '</span>' +
+        '<span class="m">' + esc(c.server) + ' &middot; ' + esc(c.user || auth) + ' &middot; ' + auth +
+        '<span class="when">' + esc(when) + '</span></span></button>';
+    }).join('') : '<div class="rail-empty">Nothing saved yet. Connect a database and it is kept here.</div>';
+
+    [...$('railRows').querySelectorAll('.srow2')].forEach((el) => el.addEventListener('click', (e) =>
+      useSaved(el, (e.ctrlKey || e.metaKey) ? 'tgt' : 'src')));
+  }
+
+  async function useSaved(el, k) {
+    const s = sides[k];
+    s.server = el.dataset.server; s.user = el.dataset.user; s.auth = el.dataset.auth || 'sql';
+    s.storedPass = true;
+    $(k + 'Server').value = s.server;
+    $(k + 'User').value = s.user;
+    setAuth(k, s.auth);
+    const pass = $(k + 'Pass');
+    pass.value = ''; pass.placeholder = 'saved password in use'; pass.dataset.stored = '1';
+    $('stored' + cap(k)).classList.remove('hide');
+    $('form' + cap(k)).classList.remove('hide');
+    refreshPicked(k);
+    await loadDatabases(k);
+    if (el.dataset.db) { s.db = el.dataset.db; refreshPicked(k); renderDbList(k, ''); }
+    renderSavedConnections();
+  }
+
+  $('railSearch').addEventListener('input', renderSavedConnections);
+  $('railAdd').addEventListener('click', () => {
+    $('formSource').classList.remove('hide');
+    $('srcServer').focus();
+  });
+
+  // ---- swap, filter, status ----------------------------------------------------------------
+  function swapSides() {
+    const a = sides.src, b = sides.tgt;
+    for (const key of ['server', 'auth', 'user', 'pass', 'db']) { const t = a[key]; a[key] = b[key]; b[key] = t; }
+    const stored = a.storedPass; a.storedPass = b.storedPass; b.storedPass = stored;
+    const dbs = a.dbs; a.dbs = b.dbs; b.dbs = dbs;
+    for (const k of ['src', 'tgt']) {
+      $(k + 'Server').value = sides[k].server;
+      $(k + 'User').value = sides[k].user;
+      setAuth(k, sides[k].auth);
+      const p = $(k + 'Pass');
+      p.value = ''; p.placeholder = sides[k].storedPass ? 'saved password in use' : '';
+      $('stored' + cap(k)).classList.toggle('hide', !sides[k].storedPass);
+      refreshPicked(k);
+      if (sides[k].dbs.length) { $('dbField' + cap(k)).classList.remove('hide'); renderDbList(k, ''); }
+    }
+    paintStatus();
+    renderSavedConnections();
+  }
+  $('swapBtn').addEventListener('click', swapSides);
+  $('swapBtn2').addEventListener('click', swapSides);
+
+  $('filterKind').addEventListener('change', (e) => {
+    state.kind = e.target.value || null;
+    state.selected = null;
+    loadObjects();
+  });
+
+  function paintStatus() {
+    const ok = (s) => s.server && s.db;
+    const src = $('statusSource'), tgt = $('statusTarget');
+    if (src) src.innerHTML = '<i class="dot ' + (ok(sides.src) ? '' : 'idle') + '"></i>' +
+      (ok(sides.src) ? 'Source connected' : 'Source not connected');
+    if (tgt) tgt.innerHTML = '<i class="dot ' + (ok(sides.tgt) ? '' : 'idle') + '"></i>' +
+      (ok(sides.tgt) ? 'Target connected' : 'Target not connected');
+    const sw = $('swState');
+    if (sw) sw.innerHTML = '<i class="dot ' + (ok(sides.src) && ok(sides.tgt) ? '' : 'idle') + '"></i>' +
+      (ok(sides.src) && ok(sides.tgt) ? 'both connected' : 'not connected');
+  }
+
+  // ---- menus ------------------------------------------------------------------------------
+  const menuItems = {
+    file: [['Saved connections', 'rail'], ['New comparison', 'reset']],
+    edit: [['Swap source and target', 'swap'], ['Clear the search', 'clearfilter']],
+    view: [['Differences', 'view:objects'], ['Sync script', 'view:sync'], ['Execution log', 'view:log'],
+           ['Object details', 'view:detail'], ['-'], ['Light', 'theme:light'], ['Dark', 'theme:dark']],
+    compare: [['Compare schemas', 'compare'], ['Test both connections', 'testboth']],
+    sync: [['Copy the script', 'copy'], ['Download the script', 'download'], ['Execute on target', 'execute']],
+    tools: [['Saved connections', 'rail'], ['Forget every saved password', 'forget']],
+    window: [['Hide saved connections', 'railhide'], ['Show saved connections', 'railshow']],
+    help: [['About Schema Compare', 'about']]
+  };
+
+  function closeMenus() {
+    $('dropdown').classList.add('hide');
+    $('pairsMenu').classList.add('hide');
+    [...$('menus').children].forEach((b) => b.classList.remove('on'));
+  }
+
+  $('menus').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-menu]');
+    if (!b) return;
+    const open = !$('dropdown').classList.contains('hide') && b.classList.contains('on');
+    closeMenus();
+    if (open) return;
+    b.classList.add('on');
+    $('dropdown').innerHTML = (menuItems[b.dataset.menu] || []).map(([label, action]) =>
+      label === '-' ? '<div class="sep"></div>' :
+        '<button type="button" class="mi" data-action="' + action + '">' + esc(label) + '</button>').join('');
+    const r = b.getBoundingClientRect();
+    $('dropdown').style.left = Math.max(6, r.left) + 'px';
+    $('dropdown').classList.remove('hide');
+  });
+
+  $('dropdown').addEventListener('click', async (e) => {
+    const mi = e.target.closest('[data-action]');
+    if (!mi) return;
+    const action = mi.dataset.action;
+    closeMenus();
+    if (action.startsWith('view:')) return showView(action.slice(5));
+    if (action.startsWith('theme:')) return setTheme(action.slice(6));
+    switch (action) {
+      case 'rail': $('railSearch').focus(); break;
+      case 'railhide': document.querySelector('.savedrail').classList.add('hide'); break;
+      case 'railshow': document.querySelector('.savedrail').classList.remove('hide'); break;
+      case 'swap': swapSides(); break;
+      case 'clearfilter': $('search').value = ''; state.q = ''; loadObjects(); break;
+      case 'compare': $('compareBtn').click(); break;
+      case 'testboth': $('testBoth').click(); break;
+      case 'copy': $('syncCopy').click(); break;
+      case 'download': $('syncDownload').click(); break;
+      case 'execute': if (!$('syncExecute').disabled) $('syncExecute').click(); break;
+      case 'reset': $('resetBtn').click(); break;
+      case 'forget':
+        await fetch('api/connection/forget', { method: 'POST' });
+        for (const k of ['src', 'tgt']) {
+          sides[k].storedPass = false;
+          $('stored' + cap(k)).classList.add('hide');
+          const p = $(k + 'Pass'); p.placeholder = ''; delete p.dataset.stored;
+        }
+        await loadSavedConnections();
+        break;
+      case 'about':
+        $('dropdown').innerHTML = '<div class="mi">Schema Compare &middot; reads schema only</div>' +
+          '<div class="mi">Tables, views, procedures, functions, triggers, sequences, synonyms, permissions.</div>' +
+          '<div class="mi">Catalog reads only: never table data. Sync writes to the target only, in one transaction.</div>';
+        $('dropdown').classList.remove('hide');
+        break;
+    }
+  });
+
+  // recent pairs: kept in this browser, no server state
+  function loadPairs() {
+    let pairs = [];
+    try { pairs = JSON.parse(localStorage.getItem('pairs') || '[]'); } catch { pairs = []; }
+    $('pairsCount').textContent = '(' + pairs.length + ')';
+    $('pairsMenu').innerHTML = pairs.length ? pairs.map((p, i) =>
+      '<button type="button" class="mi" data-pair="' + i + '">' + esc(p.src) + ' &rarr; ' + esc(p.tgt) +
+      '<span class="k">' + esc(p.when || '') + '</span></button>').join('')
+      : '<div class="mi">No pairs yet. Every comparison is remembered here.</div>';
+    [...$('pairsMenu').querySelectorAll('[data-pair]')].forEach((el) => el.addEventListener('click', async () => {
+      const p = pairs[+el.dataset.pair];
+      $('pairsMenu').classList.add('hide');
+      sides.src.server = p.srcServer; sides.src.db = p.src; sides.tgt.server = p.tgtServer; sides.tgt.db = p.tgt;
+      sides.src.storedPass = true; sides.tgt.storedPass = true;
+      for (const k of ['src', 'tgt']) {
+        $(k + 'Server').value = sides[k].server;
+        $('stored' + cap(k)).classList.remove('hide');
+        refreshPicked(k);
+      }
+      $('compareBtn').click();
+    }));
+  }
+
+  function rememberPair() {
+    if (!sides.src.db || !sides.tgt.db) return;
+    let pairs = [];
+    try { pairs = JSON.parse(localStorage.getItem('pairs') || '[]'); } catch { pairs = []; }
+    const entry = {
+      src: sides.src.db, tgt: sides.tgt.db, srcServer: sides.src.server, tgtServer: sides.tgt.server,
+      when: new Date().toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
+    };
+    pairs = [entry, ...pairs.filter((p) => !(p.src === entry.src && p.tgt === entry.tgt && p.srcServer === entry.srcServer && p.tgtServer === entry.tgtServer))].slice(0, 8);
+    localStorage.setItem('pairs', JSON.stringify(pairs));
+    loadPairs();
+  }
+
+  $('pairsBtn').addEventListener('click', (e) => {
+    e.stopPropagation();
+    const open = !$('pairsMenu').classList.contains('hide');
+    closeMenus();
+    if (open) return;
+    loadPairs();
+    $('pairsMenu').classList.remove('hide');
+  });
+
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest('#menus') && !e.target.closest('#dropdown') &&
+        !e.target.closest('#pairsBtn') && !e.target.closest('#pairsMenu')) closeMenus();
+  });
+
+  // after every comparison the pair is remembered and the rail shows the latest use
+  const originalLoadSummary = loadSummary;
+  loadSummary = async function () {
+    await originalLoadSummary();
+    rememberPair();
+    loadSavedConnections();
+  };
+
+  paintStatus();
+  loadPairs();
+  loadSavedConnections();
+
   if (pageQuery.get('demo')) startDemo(pageQuery.get('demo'));
 
   const fmt = (n) => (n ?? 0).toLocaleString('en-US');

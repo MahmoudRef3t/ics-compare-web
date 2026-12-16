@@ -149,7 +149,7 @@ ExpectFacet(issue, "check:CK_ST_ISSUE_AMT", FacetStatus.Changed);
 var arabic = result.Objects.First(o => o.Name == "إجراء_عربي");
 Check(arabic.Status == DiffStatus.Different, "Arabic-named procedure is compared and reported as different");
 
-var options = new ScriptOptions { IncludeDestructive = false, TargetSupportsCreateOrAlter = target.MajorVersion >= 13 };
+var options = new ScriptOptions { IncludeDestructive = false };
 var pass1 = ScriptGenerator.Generate(result, options);
 Console.WriteLine($"pass 1: {pass1.Count} statements, {pass1.DestructiveExcluded.Count} destructive excluded");
 var applied1 = Apply(tgtCs, pass1, failures);
@@ -170,8 +170,7 @@ Check(actualLeft1.SequenceEqual(expectedLeft1.OrderBy(x => x)),
 
 var pass2 = ScriptGenerator.Generate(result2, new ScriptOptions
 {
-    IncludeDestructive = true,
-    TargetSupportsCreateOrAlter = target.MajorVersion >= 13
+    IncludeDestructive = true
 });
 Console.WriteLine($"pass 2: {pass2.Count} statements");
 var applied2 = Apply(tgtCs, pass2, failures);
@@ -198,9 +197,51 @@ var beforeSync = await new SchemaReader(new ReadOptions { BatchSize = 100, MaxPa
 var syncCompare = SchemaComparer.Compare(source, beforeSync);
 var syncScript = ScriptGenerator.Generate(syncCompare, new ScriptOptions
 {
-    IncludeDestructive = true,
-    TargetSupportsCreateOrAlter = target.MajorVersion >= 13
+    IncludeDestructive = true
 });
+
+// the verb has to match what the target actually holds: ALTER for an object that is there,
+// CREATE only for an object that is missing. A CREATE on an existing object fails the whole run.
+var syncDifferentModules = syncCompare.Objects
+    .Where(o => o.Status == DiffStatus.Different && o.Kind is ObjectKind.Procedure or ObjectKind.View or ObjectKind.Function or ObjectKind.Trigger)
+    .ToList();
+Check(syncDifferentModules.Count > 0, "the sync comparison has different modules to script (" + syncDifferentModules.Count + ")");
+var wrongVerb = syncScript.Statements
+    .Where(st => syncDifferentModules.Any(o => o.DisplayName == st.ObjectName)
+                 && SchemaStatementGuard.FirstVerb(st.Text) != "ALTER")
+    .ToList();
+Check(wrongVerb.Count == 0, wrongVerb.Count == 0
+    ? "every statement for a module that exists on the target is ALTER, never CREATE"
+    : "these were not ALTER: " + string.Join("; ", wrongVerb.Select(x => x.ObjectName + " -> " + SchemaStatementGuard.FirstVerb(x.Text))));
+Check(syncScript.Statements.All(st => !st.Text.Contains("CREATE OR ALTER", StringComparison.OrdinalIgnoreCase)),
+    "no statement relies on CREATE OR ALTER (the target may be older than SQL Server 2016 SP1)");
+var syncOnlySource = syncCompare.Objects
+    .Where(o => o.Status == DiffStatus.OnlyInSource && o.Kind is ObjectKind.Procedure or ObjectKind.View or ObjectKind.Function or ObjectKind.Trigger)
+    .ToList();
+Check(syncOnlySource.All(o => syncScript.Statements
+        .Where(st => st.ObjectName == o.DisplayName)
+        .All(st => SchemaStatementGuard.FirstVerb(st.Text) == "CREATE")),
+    "every statement for a module that is missing from the target is CREATE");
+
+// pre-flight: a CREATE aimed at an object the target already has must be refused before anything runs
+var existingName = syncDifferentModules[0].DisplayName.Split('.');
+var aimedAtExisting = new ScriptStatement
+{
+    Group = "Create", Kind = "VIEW", ObjectName = syncDifferentModules[0].DisplayName,
+    Schema = existingName[0], Name = existingName[1],
+    Text = "CREATE VIEW " + syncDifferentModules[0].DisplayName + " AS SELECT 1 AS X;"
+};
+var aimedAtMissing = new ScriptStatement
+{
+    Group = "Create", Kind = "VIEW", ObjectName = "dbo.SYNC_PREFLIGHT_MISSING",
+    Schema = "dbo", Name = "SYNC_PREFLIGHT_MISSING",
+    Text = "CREATE VIEW [dbo].[SYNC_PREFLIGHT_MISSING] AS SELECT 1 AS X;"
+};
+var refusedCreates = await SyncRunner.PreflightAsync(syncTargetRequest, new List<(int, ScriptStatement)> { (0, aimedAtExisting), (1, aimedAtMissing) });
+Check(refusedCreates.Count == 1 && refusedCreates[0].Index == 0,
+    refusedCreates.Count == 1 && refusedCreates[0].Index == 0
+        ? "pre-flight refuses a CREATE aimed at an object the target already has, and allows one aimed at a missing object"
+        : "pre-flight got it wrong: " + string.Join("; ", refusedCreates.Select(c => c.ObjectName)));
 var syncOrdered = SyncScript.Groups.SelectMany(g => syncScript.Statements.Where(x => x.Group == g)).ToList();
 var syncChosen = syncOrdered.Select((x, i) => (Index: i, Statement: x)).ToList();
 Console.WriteLine($"sync: {syncOrdered.Count} statements, {syncOrdered.Count(x => x.Destructive)} destructive");
