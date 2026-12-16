@@ -213,8 +213,9 @@ ORDER BY c.object_id, c.column_id", conn))
                         if (r.GetBoolean(11)) text += " ROWGUIDCOL";
                         if (r.GetBoolean(12)) text += " SPARSE";
                     }
-                    obj.Facets["column:" + column] = r.GetInt32(1).ToString("D5") + "|" + text;
+                    obj.Facets["column:" + column] = text;
                     obj.FacetGroups["column:" + column] = "Columns";
+                    obj.FacetOrder["column:" + column] = r.GetInt32(1);
 
                     if (!await r.IsDBNullAsync(13, ct) && !await r.IsDBNullAsync(14 + 1, ct) && r.GetBoolean(9) == false)
                     {

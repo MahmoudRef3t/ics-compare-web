@@ -32,6 +32,8 @@ public sealed class SchemaObject
     public Dictionary<string, string> Facets { get; } = new(StringComparer.OrdinalIgnoreCase);
     /// Group each facet belongs to, for the property grid.
     public Dictionary<string, string> FacetGroups { get; } = new(StringComparer.OrdinalIgnoreCase);
+    /// Ordinal for facets where position matters (columns). Never part of the compared text.
+    public Dictionary<string, int> FacetOrder { get; } = new(StringComparer.OrdinalIgnoreCase);
 
     public void SetDefinition(string raw, bool ignoreFormatting)
     {

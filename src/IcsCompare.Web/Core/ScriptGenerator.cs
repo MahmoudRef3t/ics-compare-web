@@ -158,7 +158,7 @@ public static class ScriptGenerator
             var source = result.Source.Objects[d.Key];
             var columns = source.Facets
                 .Where(f => f.Key.StartsWith("column:", StringComparison.OrdinalIgnoreCase))
-                .OrderBy(f => int.TryParse(f.Value.Split('|')[0], out var n) ? n : 0)
+                .OrderBy(f => source.FacetOrder.GetValueOrDefault(f.Key, 0))
                 .Select(f => "    " + Quote(f.Key["column:".Length..]) + " " + StripOrder(f.Value))
                 .ToList();
             var text = $"CREATE TABLE {table} (\n{string.Join(",\n", columns)}\n);\nGO";
@@ -221,12 +221,30 @@ public static class ScriptGenerator
                                 ": identity column changed, which ALTER COLUMN cannot do; review by hand");
                             continue;
                         }
+                        var narrowing = IsNarrowing(StripOrder(f.TargetText!), StripOrder(f.SourceText!))
+                            || (!StripOrder(f.TargetText!).Contains("NOT NULL", StringComparison.OrdinalIgnoreCase)
+                                && StripOrder(f.SourceText!).Contains("NOT NULL", StringComparison.OrdinalIgnoreCase));
+
                         // An index that references the column blocks ALTER COLUMN, so drop it first
-                        // and put back the source version once the column is changed.
-                        var dependent = d.Facets
-                            .Where(x => x.Name.StartsWith("index:", StringComparison.OrdinalIgnoreCase)
-                                        && Mentions(x.SourceText ?? x.TargetText ?? "", name))
-                            .ToList();
+                        // and put back the source version once the column is changed. The drop, the alter
+                        // and the recreate carry the same destructive flag so they never split across passes.
+                        // The index that blocks the ALTER may not itself be different, so the lookup is
+                        // against the source snapshot, not against the changed facets.
+                        var srcObj = result.Source.Objects.GetValueOrDefault(d.Key);
+                        var tgtObj = result.Target.Objects.GetValueOrDefault(d.Key);
+                        var dependent = srcObj == null
+                            ? new List<FacetDiff>()
+                            : srcObj.Facets
+                                .Where(kv => kv.Key.StartsWith("index:", StringComparison.OrdinalIgnoreCase) && Mentions(kv.Value, name))
+                                .Select(kv => new FacetDiff
+                                {
+                                    Group = "Indexes",
+                                    Name = kv.Key,
+                                    SourceText = kv.Value,
+                                    TargetText = tgtObj?.Facets.GetValueOrDefault(kv.Key),
+                                    Status = FacetStatus.Changed
+                                })
+                                .ToList();
                         foreach (var ix in dependent)
                         {
                             handledIndexes.Add(ix.Name);
@@ -234,13 +252,11 @@ public static class ScriptGenerator
                             {
                                 Group = "Alter", ObjectName = d.DisplayName, Kind = "INDEX",
                                 Text = $"DROP INDEX {Quote(ix.Name["index:".Length..])} ON {table};\nGO",
+                                Destructive = narrowing,
                                 Note = "dropped so the column can be altered, recreated below"
                             }, options);
                         }
 
-                        var narrowing = IsNarrowing(StripOrder(f.TargetText!), StripOrder(f.SourceText!))
-                            || (!StripOrder(f.TargetText!).Contains("NOT NULL", StringComparison.OrdinalIgnoreCase)
-                                && StripOrder(f.SourceText!).Contains("NOT NULL", StringComparison.OrdinalIgnoreCase));
                         Add(script, new ScriptStatement
                         {
                             Group = "Alter", ObjectName = d.DisplayName, Kind = "COLUMN",
@@ -254,6 +270,7 @@ public static class ScriptGenerator
                             {
                                 Group = "Alter", ObjectName = d.DisplayName, Kind = "INDEX",
                                 Text = "CREATE " + IndexWithTable(ix.SourceText!, table) + ";\nGO",
+                                Destructive = narrowing,
                                 Note = "recreated after the column change"
                             }, options);
                     }

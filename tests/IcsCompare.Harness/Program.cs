@@ -123,8 +123,8 @@ Check(remaining.All(o => o.Name is "SP_ONLY_TARGET" or "V_EMP_LIST" or "ST_ISSUE
     "after pass 1 the only differences left are the destructive ones: " + string.Join("; ", remaining.Select(Describe)));
 
 var issue2 = result2.Objects.First(o => o.Kind == ObjectKind.Table && o.Name == "ST_ISSUE");
-Check(issue2.Facets.All(f => f.Name is "column:AMOUNT" or "column:OLD_FLAG"),
-    "after pass 1 the only table differences left are the two destructive ones");
+Check(issue2.Facets.All(f => f.Name is "column:AMOUNT" or "column:OLD_FLAG" or "column:ISSUE_DATE"),
+    "after pass 1 the only table differences left are the destructive ones: " + string.Join(" | ", issue2.Facets.Select(f => f.Name)));
 
 var pass2 = ScriptGenerator.Generate(result2, new ScriptOptions
 {
