@@ -10,12 +10,14 @@ public sealed class CompareController : Controller
     private readonly ComparisonJobs _jobs;
     private readonly CredentialStore _credentials;
     private readonly IWebHostEnvironment _env;
+    private readonly ILogger<CompareController> _log;
 
-    public CompareController(ComparisonJobs jobs, CredentialStore credentials, IWebHostEnvironment env)
+    public CompareController(ComparisonJobs jobs, CredentialStore credentials, IWebHostEnvironment env, ILogger<CompareController> log)
     {
         _jobs = jobs;
         _credentials = credentials;
         _env = env;
+        _log = log;
     }
 
     /// <summary>What the page may know about the remembered connection. The password itself never leaves the server.</summary>
@@ -39,6 +41,8 @@ public sealed class CompareController : Controller
         try
         {
             var resolved = Resolve(request);
+            var problem = resolved.FirstProblem(true);
+            if (problem != null) return Json(new { ok = false, error = new { field = problem.Field, message = problem.Message } });
             var list = await ServerProbe.ListDatabasesAsync(resolved.Build(), request.IncludeSystem);
             var info = await ServerProbe.ProbeAsync(resolved.Build());
             if (request.Remember) SaveRemembered(request, resolved);
@@ -53,9 +57,15 @@ public sealed class CompareController : Controller
                 edition = info.Edition
             });
         }
+        catch (CardIncompleteException mf)
+        {
+            return Json(new { ok = false, error = new { field = mf.Field, message = mf.Message } });
+        }
         catch (Exception ex)
         {
-            return Json(new { ok = false, error = SqlErrors.Map(ex), exception = ex.GetType().Name });
+            // the technical detail stays in the server log; the screen gets a sentence a person can act on
+            _log.LogWarning(ex, "Listing databases failed for {Server}", request.Server);
+            return Json(new { ok = false, error = SqlErrors.Map(ex) });
         }
     }
 

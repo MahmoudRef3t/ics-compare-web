@@ -2,6 +2,16 @@ using Microsoft.Data.SqlClient;
 
 namespace IcsCompare.Web.Data;
 
+/// <summary>One thing missing from the card, named so the screen can put it beside its field.</summary>
+public sealed record FieldProblem(string Field, string Message);
+
+/// <summary>Thrown when the card is incomplete: carries the field, never a stack trace.</summary>
+public sealed class CardIncompleteException : Exception
+{
+    public CardIncompleteException(string field, string message) : base(message) { Field = field; }
+    public string Field { get; }
+}
+
 /// <summary>
 /// Connection details entered by the user for one session.
 /// They are held in memory only: never written to disk, never logged, never put in a URL.
@@ -21,10 +31,25 @@ public sealed class ConnectionRequest
     /// <summary>Which side this connection belongs to: "src" or "tgt". A saved password is kept per side.</summary>
     public string Side { get; set; } = "src";
 
+    /// <summary>The first thing missing, in the order a person fills the card: server, then the
+    /// credentials when SQL authentication is chosen. Null when the card is complete.</summary>
+    public FieldProblem? FirstProblem(bool probing)
+    {
+        if (string.IsNullOrWhiteSpace(Server)) return new FieldProblem("server", "Enter the server name, for example SRV-SQL01 or SRV-SQL01\\ICS.");
+        if (!probing && string.IsNullOrWhiteSpace(Database)) return new FieldProblem("database", "Choose a database on this side.");
+        if (!UseWindowsAuth)
+        {
+            if (string.IsNullOrWhiteSpace(UserName)) return new FieldProblem("user", "Enter the SQL login, for example sa.");
+            if (string.IsNullOrEmpty(Password)) return new FieldProblem("password", "Enter the password for this login.");
+        }
+        return null;
+    }
+
     public string Build()
     {
-        if (string.IsNullOrWhiteSpace(Server)) throw new ArgumentException("Server is required.");
-        if (string.IsNullOrWhiteSpace(Database)) throw new ArgumentException("Database is required.");
+        var problem = FirstProblem(false);
+        if (problem != null) throw new CardIncompleteException(problem.Field, problem.Message);
+        if (string.IsNullOrWhiteSpace(Database)) throw new CardIncompleteException("database", "Choose a database on this side.");
         var b = new SqlConnectionStringBuilder
         {
             DataSource = Server.Trim(),
@@ -41,7 +66,6 @@ public sealed class ConnectionRequest
         }
         else
         {
-            if (string.IsNullOrWhiteSpace(UserName)) throw new ArgumentException("User name is required for SQL authentication.");
             b.UserID = UserName.Trim();
             b.Password = Password;
         }

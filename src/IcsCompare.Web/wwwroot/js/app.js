@@ -133,16 +133,30 @@
       d.textContent = error.serverMessage;
       el.appendChild(d);
     }
-    if (exceptionName) {
-      const d = document.createElement('span');
-      d.className = 'srvmsg';
-      d.textContent = exceptionName;
-      el.appendChild(d);
+  }
+
+  // the first thing missing from the card, named with its own field, in the order a person
+  // fills it: server, then the SQL login, then its password. Windows auth needs neither.
+  function firstProblem(k) {
+    const server = $(k + 'Server').value.trim();
+    if (!server) return { field: 'server', el: 'Server', message: 'Enter the server name.' };
+    if (sides[k].auth !== 'windows') {
+      if (!$(k + 'User').value.trim()) return { field: 'user', el: 'User', message: 'Enter the SQL login.' };
+      const pw = $(k + 'Pass').value;
+      if (!pw && !sides[k].storedPass) return { field: 'password', el: 'Pass', message: 'Enter the password.' };
     }
+    return null;
   }
 
   async function loadDatabases(k) {
     clearErrors(k);
+    const missing = firstProblem(k);
+    if (missing) {
+      showError(k, missing.field, { message: missing.message }, null);
+      const f = $(k + missing.el);
+      if (f) f.focus();
+      return;
+    }
     const btn = $('load' + cap(k));
     btn.disabled = true;
     $('msg' + cap(k)).textContent = 'connecting...';
@@ -216,7 +230,7 @@
   // or the connect form while it is not connected.
   // one shared row height per list, measured so the rows divide the space exactly and the
   // last row lands flush on the edge instead of being sliced through its text
-  function fitRows(el, sel) {
+  function fitRows(el, sel, prefer) {
     if (!el) return;
     const cs = getComputedStyle(el);
     const pad = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
@@ -233,7 +247,8 @@
     const r0 = rows[0].getBoundingClientRect(), r1 = rows[1].getBoundingClientRect();
     const base = r0.height;
     const g = Math.max(0, Math.max(base, r1.top - r0.top) - base);
-    let n = Math.floor((avail + g) / (base + g));
+    const unit = prefer || base;
+    let n = Math.floor((avail + g) / (unit + g));
     n = Math.min(Math.max(2, n), rows.length);
     const rowh = (avail - (n - 1) * g) / n;
     if (!isFinite(rowh) || rowh < 18) return;
@@ -248,12 +263,14 @@
     const head = band.querySelector('.bh');
     const avail = band.clientHeight - (head ? head.offsetHeight : 0) - 1;
     if (avail < 60) return;
-    const n = Math.max(3, Math.floor(avail / 19));
+    const cs2 = getComputedStyle(el);
+    const padY = (parseFloat(cs2.paddingTop) || 0) + (parseFloat(cs2.paddingBottom) || 0);
+    const n = Math.max(3, Math.floor((avail - padY) / 19));
     el.style.flex = '0 0 auto';
-    el.style.height = (n * 19) + 'px';
+    el.style.height = (n * 19 + padY) + 'px';
   }
   function sizeRows() {
-    fitRows($('rows'), '.r');
+    fitRows($('rows'), '.r', 24);
     fitRows($('listSource'), '.pr');
     fitRows($('listTarget'), '.pr');
     fitCode($('paneSrc'));
@@ -433,20 +450,22 @@
     $('sDiffSub').textContent = sum ? (sum.counts.different + ' changed \u00b7 ' + sum.counts.onlySource + ' missing \u00b7 ' + sum.counts.onlyTarget + ' extra') : '';
     const destructive = syncState.items.filter((x) => x.destructive).length;
     $('sStmt').innerHTML = sum ? fmt(syncState.selected.size) : dash;
-    $('sStmtSub').textContent = sum ? (destructive + ' destructive, unchecked') : '';
+    $('sStmtSub').textContent = sum
+      ? (destructive ? destructive + ' destructive held back \u00b7 ' + (syncState.items.length) + ' in the script'
+                     : syncState.items.length + ' in the script')
+      : '';
     const ar = $('ar-n'); if (ar) ar.innerHTML = sum ? fmt(sum.counts.different + sum.counts.onlySource + sum.counts.onlyTarget) : dash;
     const dc = $('dcount'); if (dc) dc.innerHTML = sum ? fmt(sum.counts.different + sum.counts.onlySource + sum.counts.onlyTarget) : '0';
     const strip = $('strip');
     if (strip) {
+      strip.classList.remove('hidden');
       if (sum) {
         const c = sum.counts.different, m = sum.counts.onlySource, e = sum.counts.onlyTarget;
-        strip.innerHTML = (c ? '<i class="c" style="flex:' + c + ' 1 0"></i>' : '') +
-          (m ? '<i class="m" style="flex:' + m + ' 1 0"></i>' : '') +
-          (e ? '<i class="e" style="flex:' + e + ' 1 0"></i>' : '');
-        strip.classList.remove('hidden');
+        const tot = Math.max(1, c + m + e);
+        const a = (c * 100 / tot).toFixed(2), b = ((c + m) * 100 / tot).toFixed(2);
+        strip.style.background = 'linear-gradient(90deg,#f9b44b 0 ' + a + '%,#f47166 ' + a + '% ' + b + '%,#c3ccd9 ' + b + '% 100%)';
       } else {
-        strip.innerHTML = '';
-        strip.classList.add('hidden');
+        strip.style.background = 'rgba(120,132,150,.18)';
       }
     }
   }
@@ -602,6 +621,7 @@
     if (!syncState.loaded) loadSync();
     updateCompareState();
     if (!state.kind) { const first = s.kinds.find((k) => k.count > 0); if (first) state.kind = first.kind; }
+    requestAnimationFrame(() => { sizeRows(); setTimeout(sizeRows, 80); });
     if (!pageQuery.get('demo')) loadObjects();
   }
 
@@ -668,6 +688,7 @@
     state.selectedObj = d.name;
     renderDetail(d);
     markSelectedStatement();
+    requestAnimationFrame(sizeRows);
   }
 
   // the statement for the selected object, tinted and scrolled into view
@@ -798,6 +819,7 @@
   }
 
   function renderSyncList() {
+    if (!$('syncList')) { renderSyncScript(); return; }
     const items = syncState.items;
     if (!items.length) {
       $('syncList').innerHTML = '<div class="empty-note"><span class="t">' +
@@ -834,7 +856,8 @@
   function renderSyncScript() {
     const chosen = syncState.items.filter((s) => syncState.selected.has(s.index));
     const dest = chosen.filter((s) => s.destructive).length;
-    $('syncCounts').innerHTML = syncState.items.length + ' statement' + (syncState.items.length === 1 ? '' : 's') +
+    const counts = $('syncCounts');
+    if (counts) counts.innerHTML = syncState.items.length + ' statement' + (syncState.items.length === 1 ? '' : 's') +
       ' &middot; ' + syncState.items.filter((x) => x.destructive).length + ' destructive';
     const ex = $('syncExecute'); if (ex) ex.disabled = chosen.length === 0;
     paintFooter();
@@ -846,8 +869,9 @@
       : '-- nothing selected';
   }
 
-  $('syncCopy').addEventListener('click', async () => {
-    try { await navigator.clipboard.writeText($('syncScript').textContent); $('syncCopy').textContent = 'Copied'; setTimeout(() => $('syncCopy').textContent = 'Copy', 1200); } catch { }
+  const copyBtn = $('syncCopy');
+  if (copyBtn) copyBtn.addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText($('syncScript').textContent); copyBtn.textContent = 'Copied'; setTimeout(() => copyBtn.textContent = 'Copy', 1200); } catch { }
   });
   $('syncDownload').addEventListener('click', () => {
     const blob = new Blob([$('syncScript').textContent], { type: 'text/plain;charset=utf-8' });
@@ -1021,6 +1045,13 @@
   paintSide('tgt');
   paintStatus();
   if (!state.jobId) renderSyncList();
+  // the first paint settles the flex heights, so measure once more after it, and keep
+  // measuring whenever a list changes size (window resize, font load, a band growing)
+  requestAnimationFrame(() => { sizeRows(); setTimeout(sizeRows, 120); });
+  if (window.ResizeObserver) {
+    const ro = new ResizeObserver(() => sizeRows());
+    ['rows', 'listSource', 'listTarget', 'paneSrc', 'paneTgt'].forEach((id) => { const el = $(id); if (el) ro.observe(el); });
+  }
   if (pageQuery.get('demo')) startDemo(pageQuery.get('demo'));
 
 })();
