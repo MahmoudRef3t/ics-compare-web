@@ -18,6 +18,9 @@ public sealed class ConnectionRequest
     public bool Remember { get; set; } = true;
     public bool IncludeSystem { get; set; }
 
+    /// <summary>Which side this connection belongs to: "src" or "tgt". A saved password is kept per side.</summary>
+    public string Side { get; set; } = "src";
+
     public string Build()
     {
         if (string.IsNullOrWhiteSpace(Server)) throw new ArgumentException("Server is required.");

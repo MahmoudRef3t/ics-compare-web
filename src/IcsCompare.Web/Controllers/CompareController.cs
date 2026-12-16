@@ -23,38 +23,8 @@ public sealed class CompareController : Controller
     public IActionResult Connection()
     {
         var state = _credentials.Read();
-        return Json(new
-        {
-            server = state.Server,
-            auth = state.Auth,
-            user = state.UserName,
-            hasPassword = state.HasPassword,
-            protection = state.Protection,
-            stored = _credentials.Load() != null
-        });
+        return Json(new { hasSource = state.HasSource, hasTarget = state.HasTarget, protection = state.Protection });
     }
-
-    /// <summary>The saved connections rail. Passwords never leave the server.</summary>
-    [HttpGet("api/connections")]
-    public IActionResult Connections()
-        => Json(new
-        {
-            protection = _credentials.Protection,
-            connections = _credentials.List().Select(c => new
-            {
-                id = c.Id, server = c.Server, auth = c.Auth, user = c.UserName, database = c.Database,
-                lastUsed = c.LastUsedUtc
-            })
-        });
-
-    [HttpPost("api/connections/forget")]
-    public IActionResult ForgetConnection([FromBody] ForgetId request)
-    {
-        _credentials.Forget(request.Id ?? "");
-        return Json(new { ok = true });
-    }
-
-    public sealed record ForgetId(string? Id);
 
     [HttpPost("api/connection/forget")]
     public IActionResult Forget()
@@ -70,8 +40,18 @@ public sealed class CompareController : Controller
         {
             var resolved = Resolve(request);
             var list = await ServerProbe.ListDatabasesAsync(resolved.Build(), request.IncludeSystem);
+            var info = await ServerProbe.ProbeAsync(resolved.Build());
             if (request.Remember) SaveRemembered(request, resolved);
-            return Json(new { ok = true, databases = list, protection = _credentials.Protection });
+            return Json(new
+            {
+                ok = true,
+                databases = list,
+                protection = _credentials.Protection,
+                savedPassword = request.Remember && !request.UseWindowsAuth && resolved.Password.Length > 0,
+                version = info.Version,
+                major = info.MajorVersion,
+                edition = info.Edition
+            });
         }
         catch (Exception ex)
         {
@@ -83,27 +63,18 @@ public sealed class CompareController : Controller
     private ConnectionRequest Resolve(ConnectionRequest request)
     {
         if (request.Password != StoredMarker) return request;
-        var stored = _credentials.Load();
-        if (stored == null) return request;
-        request.Password = stored.Password;
-        if (string.IsNullOrWhiteSpace(request.UserName)) request.UserName = stored.UserName;
-        if (string.IsNullOrWhiteSpace(request.Server)) request.Server = stored.Server;
+        var saved = _credentials.Load(request.Side);
+        if (saved != null) request.Password = saved;
         return request;
     }
 
+    /// <summary>Only the password is remembered. Nothing about the connection is written down.</summary>
     private void SaveRemembered(ConnectionRequest request, ConnectionRequest resolved)
     {
-        var auth = request.UseWindowsAuth ? "windows" : "sql";
-        var user = request.UserName.Trim();
-        var earlier = _credentials.Find(request.Server.Trim(), auth, user);
-        _credentials.Save(new StoredConnection
-        {
-            Server = request.Server.Trim(),
-            Auth = auth,
-            UserName = user,
-            Password = request.UseWindowsAuth ? "" : resolved.Password,
-            Database = string.IsNullOrWhiteSpace(request.Database) ? (earlier?.Database ?? "") : request.Database.Trim()
-        });
+        if (!request.Remember) return;
+        if (request.UseWindowsAuth) return;
+        if (string.IsNullOrEmpty(resolved.Password) || resolved.Password == StoredMarker) return;
+        _credentials.Save(request.Side, resolved.Password);
     }
 
     public const string StoredMarker = "__stored__";
@@ -159,15 +130,9 @@ public sealed class CompareController : Controller
         // demo only: put a credential in the real store so the "saved password" state can be shown
         if (seed)
         {
-            // demo only: sample rows for the saved-connections rail and the "saved password" state
-            foreach (var (db, minutesAgo) in new[] { ("erp_prod", 2), ("erp_staging", 5), ("erp_archive", 1400) })
-            {
-                _credentials.Save(new StoredConnection
-                {
-                    Server = @"SRV-ERP01\MAIN", Auth = "sql", UserName = "sa", Database = db,
-                    Password = "demo-only-not-a-real-password", LastUsedUtc = DateTime.UtcNow.AddMinutes(-minutesAgo)
-                });
-            }
+            // demo only: a saved password so the checkbox and the "saved password in use" state can be shown
+            _credentials.Save("src", "demo-only-not-a-real-password");
+            _credentials.Save("tgt", "demo-only-not-a-real-password");
         }
         var (source, target) = DemoData.Build();
         var job = _jobs.Create(source.Server + " / " + source.Database, target.Server + " / " + target.Database);
@@ -290,6 +255,7 @@ public sealed class CompareController : Controller
                 sourceLine = l.SourceLine, targetLine = l.TargetLine,
                 source = l.SourceHighlight ?? System.Net.WebUtility.HtmlEncode(l.SourceText ?? ""),
                 target = l.TargetHighlight ?? System.Net.WebUtility.HtmlEncode(l.TargetText ?? ""),
+                sourceText = l.SourceText, targetText = l.TargetText,
                 status = l.Status.ToString().ToLowerInvariant(),
                 gap = l.IsGap, gapCount = l.GapCount
             });

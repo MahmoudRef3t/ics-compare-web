@@ -2,273 +2,179 @@
     ViewData["Title"] = "Schema Compare";
 }
 <div class="app">
-    <nav class="menubar">
-        <div class="menus" id="menus">
-            <button type="button" class="menu" data-menu="file">File</button>
-            <button type="button" class="menu" data-menu="edit">Edit</button>
-            <button type="button" class="menu" data-menu="view">View</button>
-            <button type="button" class="menu" data-menu="compare">Compare</button>
-            <button type="button" class="menu" data-menu="sync">Sync</button>
-            <button type="button" class="menu" data-menu="tools">Tools</button>
-            <button type="button" class="menu" data-menu="window">Window</button>
-            <button type="button" class="menu" data-menu="help">Help</button>
-        </div>
-        <span class="menu-title">ICS COMPARE &mdash; Databases</span>
-        <div class="dropdown hide" id="dropdown"></div>
-    </nav>
-
-    <div class="toolbar">
-        <button class="tbtn primary" id="compareBtn" disabled>Compare</button>
-        <button class="tbtn" id="stopBtn" disabled>Stop</button>
-        <button class="tbtn" id="swapBtn" title="Swap source and target">Swap</button>
-        <span class="tsep"></span>
-        <label class="tlabel" for="filterKind">Filter:</label>
-        <select class="tsel" id="filterKind">
-            <option value="">all types</option>
-        </select>
-        <span class="tsep"></span>
-        <button class="tbtn" id="optionsBtn">Options</button>
-        <div class="pairs">
-            <button class="tbtn" id="pairsBtn">Saved pairs <span id="pairsCount">(0)</span></button>
-            <div class="dropdown hide" id="pairsMenu"></div>
-        </div>
+    <header class="top">
+        <span class="mark">IC</span>
+        <span class="name">ICS COMPARE</span>
+        <span class="sub">SQL Server schema compare</span>
         <span class="grow"></span>
-        <button class="hide" id="testBoth"></button>
-        <button class="hide" id="resetBtn"></button>
         <span class="preview hide" id="sampleTag">SAMPLE DATA</span>
         <div class="seg" id="themeToggle"><span class="on" data-theme="light">Light</span><span data-theme="dark">Dark</span></div>
+    </header>
+
+    <div class="one" id="one">
+        <div class="cbar">
+            <div class="side src">
+                <span class="lbl">Source</span>
+                <button type="button" class="chipbtn" id="chipSource" aria-expanded="false" aria-haspopup="true">
+                    <span class="chip-in" id="chipInSource"></span>
+                </button>
+            </div>
+            <div class="vline"></div>
+            <div class="vs">
+                <button type="button" class="arrow" id="swapBtn" title="Swap source and target">
+                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 12h13" /><path d="M12 6.5l5.5 5.5L12 17.5" /></svg>
+                    <b id="ar-n">&mdash;</b>
+                </button>
+            </div>
+            <div class="vline"></div>
+            <div class="side tgt">
+                <span class="lbl">Target</span>
+                <button type="button" class="chipbtn" id="chipTarget" aria-expanded="false" aria-haspopup="true">
+                    <span class="chip-in" id="chipInTarget"></span>
+                </button>
+            </div>
+        </div>
+
+        <div class="up">
+            <div class="band">
+                <div class="bh">
+                    <span class="t">Differences</span>
+                    <span class="n" id="dcount">0</span>
+                    <span class="r">
+                        <select class="mini" id="filterStatus">
+                            <option value="all">all</option>
+                            <option value="different">changed</option>
+                            <option value="onlysource">missing</option>
+                            <option value="onlytarget">extra</option>
+                            <option value="same">same</option>
+                        </select>
+                        <select class="mini" id="filterKind"><option value="">all types</option></select>
+                        <input class="mini-search" id="search" placeholder="Search" autocomplete="off" spellcheck="false" />
+                    </span>
+                </div>
+                <div class="gh"><div></div><div>Object</div><div class="c3">Change</div></div>
+                <div class="rows" id="rows">
+                    <div class="empty"><span class="ic"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><ellipse cx="10" cy="4.6" rx="6.2" ry="2.6" /><path d="M3.8 4.6v10.8c0 1.44 2.78 2.6 6.2 2.6s6.2-1.16 6.2-2.6V4.6" /><path d="M3.8 10c0 1.44 2.78 2.6 6.2 2.6s6.2-1.16 6.2-2.6" /></svg></span><span class="t">No comparison yet</span><span class="d">Pick a database on each side, then press Compare.</span></div>
+                </div>
+            </div>
+            <div class="band">
+                <div class="bh">
+                    <span class="t">Sync script</span>
+                    <span class="pill" id="syncKind">T-SQL</span>
+                    <span class="r"><span id="syncCounts">0 statements</span></span>
+                    <button class="ghost sm" id="syncCopy" type="button">Copy</button>
+                    <button class="ghost sm" id="syncDownload" type="button">Download .sql</button>
+                </div>
+                <div class="code" id="syncList"></div>
+                <div class="sync-result hide" id="syncResult"></div>
+                <pre id="syncScript" class="hidden"></pre>
+            </div>
+        </div>
+
+        <div class="low">
+            <div class="band pane">
+                <div class="bh">
+                    <span class="ptag">Source</span>
+                    <span class="db" id="psrcDb"></span>
+                    <span class="obj" id="psrcObj"></span>
+                    <span class="r"><button type="button" class="link hidden" id="showAll">Show all lines</button><span class="legend"><i class="l1"></i>differs</span><span id="psrcMeta"></span></span>
+                </div>
+                <div class="code" id="paneSrc">
+                    <div class="empty-note"><span class="t">Nothing selected yet</span><span class="d">Pick an object in the differences list and its definition loads here.</span></div>
+                </div>
+            </div>
+            <div class="band pane">
+                <div class="bh">
+                    <span class="ptag t">Target</span>
+                    <span class="db" id="ptgtDb"></span>
+                    <span class="obj" id="ptgtObj"></span>
+                    <span class="r"><span class="legend"><i class="l1"></i>differs</span><span id="ptgtMeta"></span></span>
+                </div>
+                <div class="code" id="paneTgt">
+                    <div class="empty-note"><span class="t">Nothing selected yet</span><span class="d">The same object from the target database appears here, line for line.</span></div>
+                </div>
+            </div>
+        </div>
+
+        <div class="foot">
+            <div class="strip" id="strip"><i class="c"></i><i class="m"></i><i class="e"></i></div>
+            <div class="stats">
+                <div class="st"><span class="k">Objects compared</span><span class="v" id="sObj">&mdash;</span><span class="s" id="sObjSub"></span></div>
+                <div class="st"><span class="k">Differences</span><span class="v" id="sDiff">&mdash;</span><span class="s" id="sDiffSub"></span></div>
+                <div class="st"><span class="k">Statements to execute</span><span class="v" id="sStmt">&mdash;</span><span class="s" id="sStmtSub"></span></div>
+            </div>
+            <label class="chk"><input type="checkbox" id="savePw" /><span class="t2">Save password</span></label>
+            <div class="rt">
+                <button type="button" class="link hidden" id="againBtn">Compare again</button>
+                <button type="button" class="primary" id="cmpBtn" disabled>Compare</button>
+            </div>
+        </div>
+
+        <div class="execbar hidden" id="execBar"></div>
+
+        <div class="scrim hidden" id="scrim"></div>
+
+        <div class="pick left hidden" id="pickSource">
+            <div class="ph">
+                <span class="lbl">Source database</span>
+                <span class="srv" id="pickSrvSource"></span>
+                <button type="button" class="link" id="pickChgSource">Change</button>
+            </div>
+            <div class="creds hidden" id="credsSource">
+                <div class="fld"><label for="srcServer">Server</label><input id="srcServer" placeholder="SERVER\INSTANCE" autocomplete="off" spellcheck="false" /><span class="err" id="errSrcServer"></span></div>
+                <div class="fld"><label for="srcUser">Login</label><input id="srcUser" placeholder="sa" autocomplete="off" spellcheck="false" /><span class="err" id="errSrcUser"></span></div>
+                <div class="fld pw"><label for="srcPass">Password</label><input id="srcPass" type="password" autocomplete="off" /><span class="err" id="errSrcPass"></span></div>
+                <div class="fld authf"><label>Auth</label>
+                    <div class="authpick" id="srcAuthPick">
+                        <button type="button" class="authbtn on" data-auth="sql">SQL</button>
+                        <button type="button" class="authbtn" data-auth="windows">Win</button>
+                    </div>
+                    <span class="err" id="errSrcAuth"></span>
+                </div>
+                <button class="primary btn" id="loadSource" type="button">Connect</button>
+                <label class="sysline" title="Also list the server's system databases"><input type="checkbox" id="sysSource" /> System databases</label>
+            </div>
+            <div class="pfilter" id="filterRowSource">
+                <input id="dbFilterSource" class="dbfilter" placeholder="Filter databases" autocomplete="off" spellcheck="false" />
+            </div>
+            <div class="plist" id="listSource"></div>
+            <span class="err errline" id="errSrcServer2"></span>
+            <span class="conn-msg" id="msgSource"></span>
+        </div>
+
+        <div class="pick right hidden" id="pickTarget">
+            <div class="ph">
+                <span class="lbl">Target database</span>
+                <span class="srv" id="pickSrvTarget"></span>
+                <button type="button" class="link" id="pickChgTarget">Change</button>
+            </div>
+            <div class="creds hidden" id="credsTarget">
+                <div class="fld"><label for="tgtServer">Server</label><input id="tgtServer" placeholder="SERVER\INSTANCE" autocomplete="off" spellcheck="false" /><span class="err" id="errTgtServer"></span></div>
+                <div class="fld"><label for="tgtUser">Login</label><input id="tgtUser" placeholder="sa" autocomplete="off" spellcheck="false" /><span class="err" id="errTgtUser"></span></div>
+                <div class="fld pw"><label for="tgtPass">Password</label><input id="tgtPass" type="password" autocomplete="off" /><span class="err" id="errTgtPass"></span></div>
+                <div class="fld authf"><label>Auth</label>
+                    <div class="authpick" id="tgtAuthPick">
+                        <button type="button" class="authbtn on" data-auth="sql">SQL</button>
+                        <button type="button" class="authbtn" data-auth="windows">Win</button>
+                    </div>
+                    <span class="err" id="errTgtAuth"></span>
+                </div>
+                <button class="primary btn" id="loadTarget" type="button">Connect</button>
+                <label class="sysline" title="Also list the server's system databases"><input type="checkbox" id="sysTarget" /> System databases</label>
+            </div>
+            <div class="pfilter" id="filterRowTarget">
+                <input id="dbFilterTarget" class="dbfilter" placeholder="Filter databases" autocomplete="off" spellcheck="false" />
+            </div>
+            <div class="plist" id="listTarget"></div>
+            <span class="err errline" id="errTgtServer2"></span>
+            <span class="conn-msg" id="msgTarget"></span>
+        </div>
     </div>
-
-    <div class="switchrow">
-        <span class="sw-lbl src">Source</span>
-        <span class="cdb big" id="cdbSource"><span class="srvname">no server</span><b>no database</b></span>
-        <button type="button" class="btn small ghost chg" id="chgSource">Change</button>
-        <button type="button" class="swapbtn" id="swapBtn2" title="Swap source and target">&#8646;</button>
-        <span class="sw-lbl tgt">Target</span>
-        <span class="cdb big" id="cdbTarget"><span class="srvname">no server</span><b>no database</b></span>
-        <button type="button" class="btn small ghost chg" id="chgTarget">Change</button>
-        <span class="grow"></span>
-        <span class="sw-state" id="swState"><i class="dot idle" id="swDot"></i>not connected</span>
-    </div>
-
-    <main class="shell">
-        <aside class="savedrail">
-            <div class="rail-h"><span>Saved connections</span><button type="button" class="rail-add" id="railAdd">+ Add</button></div>
-            <input class="rail-search" id="railSearch" placeholder="Search connections" autocomplete="off" />
-            <div class="rail-rows" id="railRows"><div class="rail-empty">Nothing saved yet.</div></div>
-            <div class="rail-hint">Click to set it as source, Ctrl+click to set it as target.<br /><span id="railProtect">Passwords are encrypted on this machine.</span></div>
-        </aside>
-
-        <section class="work">
-            <div class="trees">
-                <div class="conn" id="cardSource">
-                    <div class="conn-head">
-                        <span class="lbl">Source</span>
-                        <span class="conn-srv" id="srcLabel">no server</span>
-                        <span class="grow"></span>
-                        <span class="dot idle" id="dotSource"></span>
-                        <span class="conn-state" id="stateSource">not connected</span>
-                    </div>
-
-                    <div class="conn-form" id="formSource">
-                        <div class="field">
-                            <label for="srcServer">Server</label>
-                            <input id="srcServer" placeholder="SERVER\INSTANCE" autocomplete="off" spellcheck="false" />
-                            <span class="err" id="errSrcServer"></span>
-                        </div>
-                        <div class="field">
-                            <label>Authentication</label>
-                            <div class="authpick" id="srcAuthPick">
-                                <button type="button" class="authbtn on" data-auth="sql">SQL Server</button>
-                                <button type="button" class="authbtn" data-auth="windows">Windows</button>
-                            </div>
-                            <span class="err" id="errSrcAuth"></span>
-                        </div>
-                        <div class="frow">
-                            <div class="field" id="srcUserField"><label for="srcUser">Login</label><input id="srcUser" autocomplete="off" spellcheck="false" /><span class="err" id="errSrcUser"></span></div>
-                            <div class="field" id="srcPassField"><label for="srcPass">Password</label><input id="srcPass" type="password" autocomplete="off" />
-                                <div class="passrow"><label class="systoggle"><input type="checkbox" id="rememberSource" checked /> Save password</label><span class="fromstore hide" id="storedSource">saved password in use</span></div>
-                                <span class="err" id="errSrcPass"></span></div>
-                        </div>
-                        <div class="field">
-                            <div class="loadrow">
-                                <button class="btn small" id="loadSource">Load databases</button>
-                                <span class="conn-msg" id="msgSource"></span>
-                            </div>
-                            <span class="err" id="errSrcServer2"></span>
-                        </div>
-                        <div class="field hide" id="dbFieldSource">
-                            <label>Databases</label>
-                            <input id="dbFilterSource" class="dbfilter" placeholder="Filter databases" autocomplete="off" />
-                            <div class="dblist" id="dbListSource"></div>
-                            <label class="systoggle"><input type="checkbox" id="sysSource" /> Show system databases</label>
-                            <span class="err" id="errSrcDb"></span>
-                        </div>
-                    </div>
-
-                    <div class="conn-progress hide" id="progSource">
-                        <div class="prog"><div class="prog-line"><span id="srcProgLine">reading</span><span id="srcPct"></span></div><div class="bar"><i id="srcBar" style="width:0%"></i></div></div>
-                    </div>
-
-                    <div class="tree hide" id="treeSource"></div>
-
-                    <div class="conn-foot">
-                        <span class="picked" id="pickedSource">No database selected</span>
-                        <button class="btn small ghost" id="testSource">Test</button>
-                    </div>
-                </div>
-
-                <div class="conn" id="cardTarget">
-                    <div class="conn-head">
-                        <span class="lbl tgt">Target</span>
-                        <span class="conn-srv" id="tgtLabel">no server</span>
-                        <span class="grow"></span>
-                        <span class="dot idle" id="dotTarget"></span>
-                        <span class="conn-state" id="stateTarget">not connected</span>
-                    </div>
-
-                    <div class="conn-form" id="formTarget">
-                        <div class="field">
-                            <label for="tgtServer">Server</label>
-                            <input id="tgtServer" placeholder="SERVER\INSTANCE" autocomplete="off" spellcheck="false" />
-                            <span class="err" id="errTgtServer"></span>
-                        </div>
-                        <div class="field">
-                            <label>Authentication</label>
-                            <div class="authpick" id="tgtAuthPick">
-                                <button type="button" class="authbtn on" data-auth="sql">SQL Server</button>
-                                <button type="button" class="authbtn" data-auth="windows">Windows</button>
-                            </div>
-                            <span class="err" id="errTgtAuth"></span>
-                        </div>
-                        <div class="frow">
-                            <div class="field" id="tgtUserField"><label for="tgtUser">Login</label><input id="tgtUser" autocomplete="off" spellcheck="false" /><span class="err" id="errTgtUser"></span></div>
-                            <div class="field" id="tgtPassField"><label for="tgtPass">Password</label><input id="tgtPass" type="password" autocomplete="off" />
-                                <div class="passrow"><label class="systoggle"><input type="checkbox" id="rememberTarget" checked /> Save password</label><span class="fromstore hide" id="storedTarget">saved password in use</span></div>
-                                <span class="err" id="errTgtPass"></span></div>
-                        </div>
-                        <div class="field">
-                            <div class="loadrow">
-                                <button class="btn small" id="loadTarget">Load databases</button>
-                                <span class="conn-msg" id="msgTarget"></span>
-                            </div>
-                            <span class="err" id="errTgtServer2"></span>
-                        </div>
-                        <div class="field hide" id="dbFieldTarget">
-                            <label>Databases</label>
-                            <input id="dbFilterTarget" class="dbfilter" placeholder="Filter databases" autocomplete="off" />
-                            <div class="dblist" id="dbListTarget"></div>
-                            <label class="systoggle"><input type="checkbox" id="sysTarget" /> Show system databases</label>
-                            <span class="err" id="errTgtDb"></span>
-                        </div>
-                    </div>
-
-                    <div class="conn-progress hide" id="progTarget">
-                        <div class="prog"><div class="prog-line"><span id="tgtProgLine">reading</span><span id="tgtPct"></span></div><div class="bar"><i id="tgtBar" style="width:0%"></i></div></div>
-                    </div>
-
-                    <div class="tree hide" id="treeTarget"></div>
-
-                    <div class="conn-foot">
-                        <span class="picked" id="pickedTarget">No database selected</span>
-                        <button class="btn small ghost" id="testTarget">Test</button>
-                    </div>
-                </div>
-            </div>
-
-            <div class="lowtabs hide" id="viewTabs">
-                <button type="button" class="vt on" data-view="objects">Differences <span class="vt-n" id="tabDiffCount">0</span></button>
-                <button type="button" class="vt" data-view="sync">Sync script</button>
-                <button type="button" class="vt" data-view="log">Execution log</button>
-                <button type="button" class="vt" data-view="detail">Object details</button>
-                <span class="grow"></span>
-                <span class="lowmeta" id="lowMeta"></span>
-            </div>
-
-            <div class="lowbody">
-                <div class="pane pane-objects" id="paneObjects">
-                    <div class="list-h">
-                        <div class="search"><input id="search" placeholder="Search objects" autocomplete="off" /></div>
-                        <div class="chips" id="chips"></div>
-                    </div>
-                    <div class="grid-head">
-                        <span>Object</span><span>Type</span><span>Status</span><span class="num">+</span><span class="num">&minus;</span>
-                    </div>
-                    <div class="list-meta"><span id="listKind">Objects</span><span id="listCount"></span></div>
-                    <div class="rows" id="rows">
-                        <div class="empty"><b>No comparison yet</b><span>Pick a database on each side, then press Compare.</span></div>
-                    </div>
-                </div>
-
-                <div class="pane pane-log hide" id="paneLog">
-                    <div class="pane-h">Execution log</div>
-                    <div id="logBody" class="logbody"><div class="empty"><b>Nothing run yet</b><span>Every execute writes a script and a log to the rollback folder; the result of the last run appears here.</span></div></div>
-                </div>
-
-                <div class="pane pane-detail hide" id="paneDetail">
-                    <div class="detail" id="detail">
-                        <div class="empty" style="border:0;background:transparent"><b>Nothing selected</b><span>The difference for the selected object appears here.</span></div>
-                    </div>
-                </div>
-
-                <div class="dock" id="syncView">
-                    <div class="dock-h">
-                        <span class="dock-t">Sync script</span>
-                        <span class="grow"></span>
-                        <button class="btn small" id="syncCopy">Copy</button>
-                        <button class="btn small" id="syncDownload">Download</button>
-                        <button class="btn primary small" id="syncExecute" disabled>Execute&hellip;</button>
-                    </div>
-                    <div class="dock-sub">
-                        <span class="sync-counts" id="syncCounts">0 statements</span>
-                        <span class="dock-target mono" id="dockTarget"></span>
-                    </div>
-                    <div class="sync-result hide" id="syncResult"></div>
-                    <div class="dock-body">
-                        <div class="sync-list" id="syncList"></div>
-                        <details class="scriptbox">
-                            <summary>Full script</summary>
-                            <pre id="syncScript"></pre>
-                        </details>
-                    </div>
-                    <div class="sync-note">Execution writes to the target database only, and only when you press Execute. The source is never written to. Every statement is one this comparison generated.</div>
-                </div>
-            </div>
-        </section>
-    </main>
-
-    <section class="summary hide" id="summary">
-        <span id="cSame">0</span><span id="cDiff">0</span><span id="cSrc">0</span><span id="cTgt">0</span>
-        <span id="cFail">0</span><span id="cTotal">0</span><span id="credNote" class="hide"></span>
-    </section>
 
     <footer class="statusbar">
         <span class="sb" id="statusSource"><i class="dot idle"></i>Source not connected</span>
         <span class="sb" id="statusTarget"><i class="dot idle"></i>Target not connected</span>
         <span class="sb grow" id="statusLast">Ready</span>
-        <span class="sb note">schema only &middot; catalog reads, never table data &middot; UTF-8</span>
+        <span id="credNote" class="hide"></span>
     </footer>
-
-    <div class="drawer hide" id="drawer">
-        <div class="dr-h">
-            <span class="t">Sync script</span>
-            <span class="counts mono" id="scriptArrow"></span>
-            <span class="counts"><b id="scriptCount">0</b> statements &middot; <b id="scriptDestructive">0</b> destructive excluded</span>
-            <div class="dr-acts">
-                <button class="btn small" id="copyScript">Copy</button>
-                <button class="btn small" id="downloadScript">Download .sql</button>
-                <button class="btn small ghost" id="closeDrawer">Close</button>
-            </div>
-        </div>
-        <div class="dr-tabs" id="scriptTabs"></div>
-        <div class="dr-b">
-            <div class="stmts" id="scriptList"></div>
-            <div class="prev" id="scriptPreview"><div class="prev-h">Preview</div><pre id="scriptPreviewBody"></pre></div>
-        </div>
-        <div class="dr-foot">
-            <span class="box"></span>
-            <span id="scriptFootNote"></span>
-            <span style="margin-left:auto">Nothing has been executed.</span>
-        </div>
-    </div>
 </div>

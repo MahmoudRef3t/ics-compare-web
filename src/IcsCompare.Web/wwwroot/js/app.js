@@ -1,11 +1,21 @@
 (() => {
   const $ = (id) => document.getElementById(id);
+  // the simplified shell has no separate dots, labels or progress blocks: keep those updates harmless
+  const soft = (id) => $(id) || { classList: { add() { }, remove() { }, toggle() { }, contains() { return false; } }, style: {}, textContent: '', innerHTML: '', value: '', dataset: {}, addEventListener() { }, focus() { } };
   const STORED = '__stored__';
-  const state = { jobId: null, kind: null, status: 'all', q: '', selected: null, showAll: false, script: null, scriptGroup: null };
+  const fmt = (n) => (n ?? 0).toLocaleString('en-US');
+  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
+  const stripOrder = (s) => String(s).replace(/^\d{5}\|/, '');
+  const label = (s) => ({ all: 'All', same: 'Same', different: 'Different', onlysource: 'Only source', onlytarget: 'Only target', failed: 'Failed' }[s] || s);
+  const chipClass = (s) => ({ same: 'same', different: 'diff', onlysource: 'src', onlytarget: 'tgt', failed: 'fail' }[s] || 'same');
+  const facetClass = (s) => ({ same: 'same', changed: 'diff', added: 'src', removed: 'tgt' }[s] || 'same');
+  const facetLabel = (s) => ({ same: 'Same', changed: 'Changed', added: 'Added', removed: 'Removed' }[s] || s);
+
+  const state = { jobId: null, kind: null, status: 'all', q: '', selected: null, selectedObj: null, showAll: false, script: null, scriptGroup: null };
 
   const sides = {
-    src: { name: 'Source', server: '', auth: 'sql', user: '', pass: '', storedPass: false, dbs: [], db: '' },
-    tgt: { name: 'Target', server: '', auth: 'sql', user: '', pass: '', storedPass: false, dbs: [], db: '' }
+    src: { name: 'Source', server: '', auth: 'sql', user: '', pass: '', storedPass: false, dbs: [], db: '', connected: false, edition: '' },
+    tgt: { name: 'Target', server: '', auth: 'sql', user: '', pass: '', storedPass: false, dbs: [], db: '', connected: false, edition: '' }
   };
 
   // theme -----------------------------------------------------------------------------------
@@ -31,24 +41,15 @@
       if (!r.ok) return;
       const j = await r.json();
       if (j.protection) $('credNote').textContent =
-        'The password is remembered on this machine, encrypted with ASP.NET Core Data Protection (' + j.protection +
-        '). It is never stored in plain text, never logged, and never sent back to this page.';
-      if (!j.server) return;
+        'A saved password lives on the computer that runs this app, encrypted with ASP.NET Core Data Protection (' + j.protection +
+        '), not in the browser. Only the password is kept: no server, login or database name. It is never sent back to this page.';
       for (const k of ['src', 'tgt']) {
-        const s = sides[k];
-        s.server = j.server; s.auth = j.auth || 'sql'; s.user = j.user || '';
-        s.storedPass = !!j.hasPassword;
-        $(k + 'Server').value = s.server;
-        $(k + 'User').value = s.user;
-        setAuth(k, s.auth);
-        if (s.storedPass) {
-          const p = $(k + 'Pass');
-          p.value = '';
-          p.placeholder = 'saved password in use';
-          p.dataset.stored = '1';
-          const chip = $('stored' + cap(k));
-          if (chip) chip.classList.remove('hide');
-        }
+        if (!(k === 'src' ? j.hasSource : j.hasTarget)) continue;
+        sides[k].storedPass = true;
+        const p = $(k + 'Pass');
+        p.value = '';
+        p.placeholder = 'saved password in use';
+        p.dataset.stored = '1';
       }
     } catch { /* the page still works without it */ }
   }
@@ -72,16 +73,18 @@
     if (chg) chg.addEventListener('click', () => {
       const open = $('card' + cap(k)).classList.toggle('open');
       // changing the database must not cost the comparison that is already on screen
-      if (open) { $('form' + cap(k)).classList.remove('hide'); $('prog' + cap(k)).classList.add('hide'); }
+      if (open) { ''; soft('prog' + cap(k)).classList.add('hide'); }
     });
-    $('test' + cap(k)).addEventListener('click', () => test(k));
-    $(k === 'src' ? 'dbFilterSource' : 'dbFilterTarget').addEventListener('input', (e) => renderDbList(k, e.target.value));
+    const tb = $('test' + cap(k));
+    if (tb) tb.addEventListener('click', () => test(k));
+    const flt = $('dbFilter' + cap(k));
+    if (flt) flt.addEventListener('input', (e) => renderDbList(k, e.target.value));
     $('sys' + cap(k)).addEventListener('change', () => { if (sides[k].dbs.length) loadDatabases(k); });
   }
 
-  $('testBoth').addEventListener('click', async () => {
-    $('testBoth').disabled = true;
-    try { await test('src'); await test('tgt'); } finally { $('testBoth').disabled = false; }
+  soft('testBoth').addEventListener('click', async () => {
+    soft('testBoth').disabled = true;
+    try { await test('src'); await test('tgt'); } finally { soft('testBoth').disabled = false; }
   });
 
   function setAuth(k, auth) {
@@ -89,8 +92,8 @@
     s.auth = auth;
     [...$(k + 'AuthPick').children].forEach((b) => b.classList.toggle('on', b.dataset.auth === auth));
     const windows = auth === 'windows';
-    $(k + 'UserField').classList.toggle('hide', windows);
-    $(k + 'PassField').classList.toggle('hide', windows);
+    const creds = $('creds' + cap(k));
+    if (creds) creds.classList.toggle('win', windows);
   }
 
   function readSide(k, probe) {
@@ -105,7 +108,8 @@
       password: s.storedPass && !$(k + 'Pass').value ? STORED : $(k + 'Pass').value,
       trustServerCertificate: true,
       encrypt: true,
-      remember: $('remember' + cap(k)) ? $('remember' + cap(k)).checked : true,
+      remember: $('savePw').checked,
+      side: k,
       includeSystem: $('sys' + cap(k)).checked
     };
   }
@@ -152,10 +156,16 @@
         return;
       }
       sides[k].dbs = j.databases || [];
-      $('dbField' + cap(k)).classList.remove('hide');
-      $('msg' + cap(k)).textContent = sides[k].dbs.length + ' databases';
-      renderDbList(k, '');
-      if (j.protection) sides[k].storedPass = true;
+      sides[k].connected = true;
+      sides[k].server = $(k + 'Server').value.trim();
+      sides[k].user = $(k + 'User').value.trim();
+      sides[k].edition = editionLabel(j);
+      if (j.savedPassword) sides[k].storedPass = true;
+      if (sides[k].storedPass && !sides[k].db) { /* keep the marker */ }
+      $('msg' + cap(k)).textContent = '';
+      if (!sides[k].db && sides[k].dbs.length) sides[k].db = sides[k].dbs[0].name;
+      paintSide(k);
+      invalidatePlan('A connection was changed.');
     } catch (e) {
       showError(k, 'server', { message: 'The request to the app failed: ' + e, serverMessage: '' }, 'ClientError');
     } finally {
@@ -163,40 +173,325 @@
     }
   }
 
+  function editionLabel(j) {
+    const map = { 11: 'SQL Server 2012', 12: 'SQL Server 2014', 13: 'SQL Server 2016', 14: 'SQL Server 2017', 15: 'SQL Server 2019', 16: 'SQL Server 2022', 17: 'SQL Server 2025' };
+    if (j.major && map[j.major]) return map[j.major];
+    return j.version ? 'SQL ' + j.version : '';
+  }
+
   function renderDbList(k, filter) {
     const s = sides[k];
-    const list = $('dbList' + cap(k));
+    const list = $('list' + cap(k));
     const f = (filter || '').toLowerCase();
+    if (!s.connected) { list.innerHTML = emptyState(); return; }
     const items = s.dbs.filter((d) => !f || d.name.toLowerCase().includes(f));
-    if (!items.length) { list.innerHTML = '<div class="dbrow"><span class="nm">No database matches.</span></div>'; return; }
+    if (!items.length) { list.innerHTML = '<div class="db hint"><span class="nm">No database matches that filter.</span></div>'; return; }
     list.innerHTML = items.map((d) =>
-      '<div class="dbrow ' + (s.db === d.name ? 'on ' : '') + (d.system ? 'sys' : '') + '" data-name="' + d.name.replace(/"/g, '&quot;') + '">' +
+      '<div class="pr ' + (s.db === d.name ? 'on ' : '') + '" data-name="' + d.name.replace(/"/g, '&quot;') + '">' +
+      '<svg class="ck" viewBox="0 0 12 12" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6.4l2.6 2.6L10 3.4"/></svg>' +
       '<span class="nm">' + d.name + '</span>' +
-      '<span class="meta">' + (d.system ? 'system' : d.state + ' &middot; ' + d.recovery + ' &middot; compat ' + d.compat) + '</span></div>').join('');
-    [...list.querySelectorAll('.dbrow')].forEach((row) => row.addEventListener('click', () => {
+      '<span class="ct">' + (d.system ? 'system' : d.state.toLowerCase() + ' \u00b7 compat ' + d.compat) + '</span></div>').join('');
+    [...list.querySelectorAll('.pr')].forEach((row) => row.addEventListener('click', () => {
       if (!row.dataset.name) return;
       s.db = row.dataset.name;
-      [...list.querySelectorAll('.dbrow')].forEach((r) => r.classList.toggle('on', r === row));
-      refreshPicked(k);
+      paintSide(k);
+      closePickers();
+      invalidatePlan('A database was picked.');
     }));
   }
 
-  function refreshPicked(k) {
-    const el = $('picked' + cap(k));
-    const s = sides[k];
-    el.textContent = s.db ? s.server + ' / ' + s.db : 'No database selected';
-    const cdb = $('cdb' + cap(k));
-    if (cdb) cdb.innerHTML = s.db
-      ? '<span class="srvname">' + esc(s.server) + '</span><b>' + esc(s.db) + '</b>'
-      : '<span class="srvname">' + esc(s.server || 'no server') + '</span><b>no database yet</b>';
-    paintStatus();
-    el.classList.toggle('has', !!s.db);
-    updateCompareState();
+  function paintDockTarget() {
+    const t = sides.tgt;
+    const el = $('syncTargetLabel');
+    if (!el) return;
+    el.textContent = t.db ? 'target: ' + (t.server ? t.server + ' / ' : '') + t.db : 'no target chosen';
   }
 
-  function updateCompareState() {
-    $('compareBtn').disabled = !(sides.src.db && sides.tgt.db && sides.src.server && sides.tgt.server);
+  function emptyState() {
+    return '<div class="empty"><span class="ic"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><ellipse cx="10" cy="4.6" rx="6.2" ry="2.6"/><path d="M3.8 4.6v10.8c0 1.44 2.78 2.6 6.2 2.6s6.2-1.16 6.2-2.6V4.6"/><path d="M3.8 10c0 1.44 2.78 2.6 6.2 2.6s6.2-1.16 6.2-2.6"/></svg></span>' +
+      '<span class="t">No databases yet</span><span class="d">Enter the server, login and password, then Connect to list its databases.</span></div>';
   }
+
+  // one side of the surface: a connected chip with the server, edition, login and Change,
+  // or the connect form while it is not connected.
+  // one shared row height per list, measured so the rows divide the space exactly and the
+  // last row lands flush on the edge instead of being sliced through its text
+  function fitRows(el, sel) {
+    if (!el) return;
+    const cs = getComputedStyle(el);
+    const pad = (parseFloat(cs.paddingTop) || 0) + (parseFloat(cs.paddingBottom) || 0);
+    const h = el.clientHeight - pad;
+    if (h <= 0) return;
+    const kids = [...el.children];
+    const rows = kids.filter((c) => c.matches(sel) && c.offsetHeight > 0);
+    if (rows.length < 2) { el.style.removeProperty('--rowh'); return; }
+    const gap = Math.max(0, parseFloat(cs.rowGap) || 0);
+    let used = 0;
+    kids.forEach((c) => { if (!c.matches(sel) && c.offsetHeight > 0) used += c.offsetHeight + gap; });
+    const avail = h - used - 2;
+    if (avail <= 0) return;
+    const r0 = rows[0].getBoundingClientRect(), r1 = rows[1].getBoundingClientRect();
+    const base = r0.height;
+    const g = Math.max(0, Math.max(base, r1.top - r0.top) - base);
+    let n = Math.floor((avail + g) / (base + g));
+    n = Math.min(Math.max(2, n), rows.length);
+    const rowh = (avail - (n - 1) * g) / n;
+    if (!isFinite(rowh) || rowh < 18) return;
+    el.style.setProperty('--rowh', rowh.toFixed(2) + 'px');
+  }
+  // a code surface is trimmed to a whole number of 19px rows, so the bottom line is never
+  // sliced through its text: the leftover pixels stay as white space above the hairline
+  function fitCode(el) {
+    if (!el) return;
+    const band = el.parentElement;
+    if (!band) return;
+    const head = band.querySelector('.bh');
+    const avail = band.clientHeight - (head ? head.offsetHeight : 0) - 1;
+    if (avail < 60) return;
+    const n = Math.max(3, Math.floor(avail / 19));
+    el.style.flex = '0 0 auto';
+    el.style.height = (n * 19) + 'px';
+  }
+  function sizeRows() {
+    fitRows($('rows'), '.r');
+    fitRows($('listSource'), '.pr');
+    fitRows($('listTarget'), '.pr');
+    fitCode($('paneSrc'));
+    fitCode($('paneTgt'));
+    fitCode($('syncList'));
+  }
+
+  // the panel drops from the header band but stops above the stats row, so the three
+  // numbers and the primary button stay visible while a list is open
+  function placePicker(p) {
+    if (!p || p.classList.contains('hidden')) return;
+    const one = document.querySelector('.one');
+    if (!one) return;
+    const oneR = one.getBoundingClientRect();
+    const head = one.querySelector('.ohead'), foot = one.querySelector('.ofoot');
+    if (!head || !foot) return;
+    const headR = head.getBoundingClientRect(), footR = foot.getBoundingClientRect();
+    const sb = document.querySelector('.statusbar');
+    const sbTop = sb ? sb.getBoundingClientRect().top : window.innerHeight;
+    let top = footR.bottom - oneR.top + 8;
+    let maxH = sbTop - footR.bottom - 18;
+    if (maxH < 260) {
+      top = headR.bottom - oneR.top + 8;
+      maxH = Math.max(150, footR.top - headR.bottom - 16);
+    }
+    p.style.top = Math.round(top) + 'px';
+    p.style.maxHeight = Math.round(Math.min(maxH, 420)) + 'px';
+  }
+  window.addEventListener('resize', () => {
+    sizeRows();
+    ['pickSource', 'pickTarget'].forEach((id) => placePicker($(id)));
+  });
+
+  // T-SQL colouring for the code surfaces: keywords, types, strings, comments
+  const TS_KW = new Set(('add all alter and as asc begin break by case check clustered column commit constraint create ' +
+    'cursor database declare default delete desc distinct drop else end exec execute exists fetch for foreign from full ' +
+    'function grant group having if in index inner insert instead into is join key left like merge no not null off on ' +
+    'option or order outer output over primary procedure references return returns right rollback schema select set ' +
+    'table top tran transaction trigger truncate union unique update use user values view when where while with').split(' '));
+  const TS_TY = new Set(('bigint binary bit char date datetime datetime2 datetimeoffset decimal float image int money ' +
+    'nchar ntext numeric nvarchar real smalldatetime smallint smallmoney sql_variant text time timestamp tinyint ' +
+    'uniqueidentifier varbinary varchar xml').split(' '));
+  function hl(text) {
+    const src = String(text == null ? '' : text);
+    let out = '', i = 0;
+    while (i < src.length) {
+      const c = src[i];
+      if (c === '-' && src[i + 1] === '-') { out += '<span class="cm">' + esc(src.slice(i)) + '</span>'; break; }
+      if (c === '/' && src[i + 1] === '*') {
+        const e = src.indexOf('*/', i + 2); const j = e < 0 ? src.length : e + 2;
+        out += '<span class="cm">' + esc(src.slice(i, j)) + '</span>'; i = j; continue;
+      }
+      if (c === "'") {
+        let j = i + 1;
+        while (j < src.length) { if (src[j] === "'" && src[j + 1] === "'") { j += 2; continue; } if (src[j] === "'") { j++; break; } j++; }
+        out += '<span class="st">' + esc(src.slice(i, j)) + '</span>'; i = j; continue;
+      }
+      if (/[A-Za-z_@#]/.test(c)) {
+        let j = i;
+        while (j < src.length && /[A-Za-z0-9_@#$]/.test(src[j])) j++;
+        if (j === i) j = i + 1;
+        const w = src.slice(i, j), lw = w.toLowerCase();
+        if (TS_KW.has(lw)) out += '<span class="kw">' + esc(w) + '</span>';
+        else if (TS_TY.has(lw)) out += '<span class="ty2">' + esc(w) + '</span>';
+        else out += esc(w);
+        i = j; continue;
+      }
+      out += esc(c); i++;
+    }
+    return out;
+  }
+  const ST_DOT = { different: 'ch', onlysource: 'mi', onlytarget: 'ex', same: 'sm' };
+  const ST_BDG = { different: 'ch', onlysource: 'mi', onlytarget: 'ex', same: 'sm' };
+  function shortType(k) {
+    const t = String(k || '').toUpperCase();
+    if (t.indexOf('TABLE') === 0) return 'TBL';
+    if (t.indexOf('PROCEDURE') === 0) return 'PROC';
+    if (t.indexOf('VIEW') === 0) return 'VIEW';
+    if (t.indexOf('FUNCTION') === 0) return 'FN';
+    if (t.indexOf('TRIGGER') === 0) return 'TRG';
+    if (t.indexOf('SEQUENCE') === 0) return 'SEQ';
+    if (t.indexOf('SYNONYM') === 0) return 'SYN';
+    return t.slice(0, 4);
+  }
+
+  function paintSide(k) {
+    const s = sides[k], c = cap(k);
+    const chip = $('chipIn' + c), creds = $('creds' + c), cnt = $('cnt-' + k);
+    const frow = $('filterRow' + c), btn = $('chip' + c), srvEl = $('pickSrv' + c);
+    const caret = '<svg class="cv" viewBox="0 0 10 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1 1l4 4 4-4"/></svg>';
+    if (s.connected) {
+      chip.innerHTML = '<span class="dot"></span><span class="srv">' + esc(s.server) + '</span>' +
+        (s.edition ? '<span class="ed">' + esc(s.edition) + '</span>' : '') +
+        '<span class="sep"></span><span class="dbn">' + esc(s.db || 'choose a database') + '</span>' + caret;
+      if (btn) btn.classList.remove('off');
+      if (creds && !creds.dataset.keep) creds.classList.add('hidden');
+      if (frow) frow.classList.remove('hidden');
+      if (srvEl) srvEl.textContent = s.server + (s.edition ? ' \u00b7 ' + s.edition : '');
+      if (cnt) cnt.textContent = s.dbs.length + ' database' + (s.dbs.length === 1 ? '' : 's');
+    } else {
+      chip.innerHTML = '<span class="dot"></span><span class="srv">Not connected</span><span class="sep"></span>' +
+        '<span class="dbn">choose a server</span>' + caret;
+      if (btn) btn.classList.add('off');
+      if (creds) creds.classList.remove('hidden');
+      if (frow) frow.classList.add('hidden');
+      if (srvEl) srvEl.textContent = '';
+      if (cnt) cnt.textContent = '';
+    }
+    renderDbList(k, ($('dbFilter' + c) ? $('dbFilter' + c).value : '') || '');
+    sizeRows();
+    paintDockTarget();
+    paintFooter();
+    paintPrimary();
+  }
+
+  // one picker at a time, opened from its chip
+  function closePickers() {
+    for (const k of ['src', 'tgt']) {
+      const p = $('pick' + cap(k));
+      if (p) p.classList.add('hidden');
+      const b = $('chip' + cap(k));
+      if (b) { b.setAttribute('aria-expanded', 'false'); b.classList.remove('open'); }
+      const cr = $('creds' + cap(k));
+      if (cr) { cr.classList.add('hidden'); delete cr.dataset.keep; }
+    }
+    const sc = $('scrim'); if (sc) sc.classList.add('hidden');
+  }
+  function openPicker(k) {
+    closePickers();
+    const p = $('pick' + cap(k));
+    if (!p) return;
+    p.classList.remove('hidden');
+    const b = $('chip' + cap(k));
+    if (b) { b.setAttribute('aria-expanded', 'true'); b.classList.add('open'); }
+    const sc = $('scrim'); if (sc) sc.classList.remove('hidden');
+    paintSide(k);
+    sizeRows();
+    const first = sides[k].connected ? $('dbFilter' + cap(k)) : $(k + 'Server');
+    if (first) first.focus();
+  }
+  for (const k of ['src', 'tgt']) {
+    $('chip' + cap(k)).addEventListener('click', (e) => {
+      e.stopPropagation();
+      const p = $('pick' + cap(k));
+      if (p.classList.contains('hidden')) openPicker(k); else closePickers();
+    });
+  }
+  document.addEventListener('click', (e) => {
+    if (!e.target.closest || !e.target.closest('.pick, .chipbtn, .execbar, .scrim')) closePickers();
+  });
+
+  function refreshPicked(k) { paintSide(k); }
+
+  for (const k of ['src', 'tgt']) {
+    const chg = $('pickChg' + cap(k));
+    if (chg) chg.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const cr = $('creds' + cap(k));
+      if (!cr) return;
+      const open = cr.classList.contains('hidden');
+      cr.classList.toggle('hidden', !open);
+      if (open) cr.dataset.keep = '1'; else delete cr.dataset.keep;
+      const first = $(k + 'Server');
+      if (open && first) first.focus();
+    });
+  }
+  const scrimEl = $('scrim');
+  if (scrimEl) scrimEl.addEventListener('click', () => closePickers());
+
+  // the three numbers under the lists, plus the Run button's label
+  function paintFooter() {
+    const sum = state.summary;
+    const dash = '&mdash;';
+    $('sObj').innerHTML = sum ? fmt(sum.counts.total) : dash;
+    $('sObjSub').textContent = sum ? 'target ' + fmt(sum.counts.total - sum.counts.onlySource) : '';
+    $('sDiff').innerHTML = sum ? fmt(sum.counts.different + sum.counts.onlySource + sum.counts.onlyTarget) : dash;
+    $('sDiffSub').textContent = sum ? (sum.counts.different + ' changed \u00b7 ' + sum.counts.onlySource + ' missing \u00b7 ' + sum.counts.onlyTarget + ' extra') : '';
+    const destructive = syncState.items.filter((x) => x.destructive).length;
+    $('sStmt').innerHTML = sum ? fmt(syncState.selected.size) : dash;
+    $('sStmtSub').textContent = sum ? (destructive + ' destructive, unchecked') : '';
+    const ar = $('ar-n'); if (ar) ar.innerHTML = sum ? fmt(sum.counts.different + sum.counts.onlySource + sum.counts.onlyTarget) : dash;
+    const dc = $('dcount'); if (dc) dc.innerHTML = sum ? fmt(sum.counts.different + sum.counts.onlySource + sum.counts.onlyTarget) : '0';
+    const strip = $('strip');
+    if (strip) {
+      if (sum) {
+        const c = sum.counts.different, m = sum.counts.onlySource, e = sum.counts.onlyTarget;
+        strip.innerHTML = (c ? '<i class="c" style="flex:' + c + ' 1 0"></i>' : '') +
+          (m ? '<i class="m" style="flex:' + m + ' 1 0"></i>' : '') +
+          (e ? '<i class="e" style="flex:' + e + ' 1 0"></i>' : '');
+        strip.classList.remove('hidden');
+      } else {
+        strip.innerHTML = '';
+        strip.classList.add('hidden');
+      }
+    }
+  }
+
+  function paintPrimary() {
+    const btn = $('cmpBtn');
+    if (!btn) return;
+    const ready = sides.src.connected && sides.tgt.connected && sides.src.db && sides.tgt.db;
+    if (syncState.items.length) {
+      btn.textContent = 'Run ' + syncState.selected.size + ' statement' + (syncState.selected.size === 1 ? '' : 's');
+      btn.disabled = syncState.selected.size === 0;
+      btn.dataset.act = 'exec';
+    } else {
+      btn.textContent = 'Compare';
+      btn.disabled = !ready;
+      btn.dataset.act = 'compare';
+    }
+    const again = $('againBtn');
+    if (again) again.classList.toggle('hidden', !state.summary);
+  }
+
+  function swapSides() {
+    const a = sides.src, b = sides.tgt;
+    for (const key of ['server', 'auth', 'user', 'pass', 'db']) { const t = a[key]; a[key] = b[key]; b[key] = t; }
+    const stored = a.storedPass; a.storedPass = b.storedPass; b.storedPass = stored;
+    const conn = a.connected; a.connected = b.connected; b.connected = conn;
+    const ed = a.edition; a.edition = b.edition; b.edition = ed;
+    const dbs = a.dbs; a.dbs = b.dbs; b.dbs = dbs;
+    for (const k of ['src', 'tgt']) {
+      $(k + 'Server').value = sides[k].server;
+      $(k + 'User').value = sides[k].user;
+      setAuth(k, sides[k].auth);
+      const p = $(k + 'Pass');
+      p.value = ''; p.placeholder = sides[k].storedPass ? 'saved password in use' : '';
+      refreshPicked(k);
+      renderDbList(k, '');
+    }
+    paintSide('src'); paintSide('tgt');
+    paintStatus();
+    invalidatePlan('The two sides were swapped.');
+  }
+
+  paintStatus();
+
+  function updateCompareState() { paintPrimary(); }
 
   async function test(k) {
     clearErrors(k);
@@ -207,12 +502,12 @@
       if (j.ok) {
         $('msg' + cap(k)).textContent = 'connected: ' + j.database + ' on SQL ' + j.version + ' (' + j.edition + ')';
         $('msg' + cap(k)).className = 'conn-msg ok';
-        $('dot' + cap(k)).className = 'dot';
+        soft('dot' + cap(k)).className = 'dot';
       } else {
         // the reason itself goes under the field that caused it, once; this line only marks state
         $('msg' + cap(k)).textContent = '';
         $('msg' + cap(k)).className = 'conn-msg bad';
-        $('dot' + cap(k)).className = 'dot idle';
+        soft('dot' + cap(k)).className = 'dot idle';
         showError(k, j.error.field, j.error, j.exception);
       }
     } catch (e) {
@@ -222,8 +517,14 @@
   }
 
   // compare ---------------------------------------------------------------------------------
-  $('compareBtn').addEventListener('click', async () => {
-    $('compareBtn').disabled = true;
+  $('cmpBtn').addEventListener('click', () => {
+    if ($('cmpBtn').dataset.act === 'exec') { askRun(); return; }
+    runCompare();
+  });
+  $('againBtn').addEventListener('click', () => runCompare());
+
+  async function runCompare() {
+    $('cmpBtn').disabled = true;
     clearErrors('src'); clearErrors('tgt');
     $('rows').innerHTML = '<div class="empty"><b>Reading both databases</b><span>The counts come from the catalogs first, then the code in batches.</span></div>';
     try {
@@ -234,19 +535,19 @@
       const j = await r.json();
       if (!j.ok) {
         $('rows').innerHTML = '<div class="empty"><b>Could not start</b><span>' + (j.error && j.error.message ? j.error.message : j.error || '') + '</span></div>';
-        $('compareBtn').disabled = false;
+        paintPrimary();
         return;
       }
       state.jobId = j.jobId;
-      ['src', 'tgt'].forEach((k) => { $('form' + cap(k)).classList.add('hide'); $('prog' + cap(k)).classList.remove('hide'); });
-      $('dotSource').classList.add('busy'); $('dotTarget').classList.add('busy');
-      $('stateSource').textContent = 'reading'; $('stateTarget').textContent = 'reading';
+      closePops(null);
+      soft('dotSource').classList.add('busy'); soft('dotTarget').classList.add('busy');
+      soft('stateSource').textContent = 'reading'; soft('stateTarget').textContent = 'reading';
       poll();
     } catch (e) {
       $('rows').innerHTML = '<div class="empty"><b>Could not start</b><span>' + e + '</span></div>';
-      $('compareBtn').disabled = false;
+      paintPrimary();
     }
-  });
+  }
 
   async function poll() {
     const r = await fetch('api/progress/' + state.jobId);
@@ -261,14 +562,14 @@
   function paintProgress(p) {
     [['source', 'src'], ['target', 'tgt']].forEach(([side, k]) => {
       const s = p[side];
-      $('state' + cap(k)).textContent = p.phase;
-      $('dot' + cap(k)).className = 'dot ' + (p.phase === 'done' ? '' : 'busy');
-      $(k + 'Label').textContent = s.label || '';
+      soft('state' + cap(k)).textContent = p.phase;
+      soft('dot' + cap(k)).className = 'dot ' + (p.phase === 'done' ? '' : 'busy');
+      soft(k + 'Label').textContent = s.label || '';
       const pct = s.total ? Math.round((s.read / s.total) * 100) : 0;
       const verb = p.phase === 'done' ? 'Read' : 'Reading';
-      $(k + 'ProgLine').innerHTML = verb + ' <b>' + fmt(s.read) + '</b> / ' + fmt(s.total) + (s.failed ? ' &middot; <span class="failnote">' + s.failed + ' failed</span>' : '');
-      $(k + 'Pct').textContent = pct + '%';
-      $(k + 'Bar').style.width = pct + '%';
+      soft(k + 'ProgLine').innerHTML = verb + ' <b>' + fmt(s.read) + '</b> / ' + fmt(s.total) + (s.failed ? ' &middot; <span class="failnote">' + s.failed + ' failed</span>' : '');
+      soft(k + 'Pct').textContent = pct + '%';
+      soft(k + 'Bar').style.width = pct + '%';
       if (p.phase !== 'done' && s.kinds && s.kinds.length) renderLiveRail(s.kinds);
     });
   }
@@ -279,37 +580,25 @@
     bar.textContent = msg;
     $('rows').innerHTML = '';
     $('rows').appendChild(bar);
-    $('compareBtn').disabled = false;
+    paintPrimary();
   }
 
   async function loadSummary() {
     const r = await fetch('api/summary/' + state.jobId);
     const s = await r.json();
-    $('summary').classList.remove('hide');
-    $('viewTabs').classList.remove('hide');
-    $('treeSource').classList.remove('hide');
-    $('treeTarget').classList.remove('hide');
-    $('formSource').classList.add('hide');
-    $('formTarget').classList.add('hide');
-    $('progSource').classList.add('hide');
-    $('progTarget').classList.add('hide');
+    state.summary = s;
+
+    soft('progSource').classList.add('hide');
+    soft('progTarget').classList.add('hide');
     syncState.loaded = false;
-    $('cSame').textContent = fmt(s.counts.same);
-    $('cDiff').textContent = fmt(s.counts.different);
-    $('cSrc').textContent = fmt(s.counts.onlySource);
-    $('cTgt').textContent = fmt(s.counts.onlyTarget);
-    $('cFail').textContent = fmt(s.counts.failed);
-    $('cTotal').textContent = fmt(s.counts.total);
-    $('stateSource').textContent = 'read in ' + (s.readMs / 1000).toFixed(1) + ' s';
-    $('stateTarget').textContent = 'compared in ' + (s.compareMs / 1000).toFixed(2) + ' s';
-    $('tabDiffCount').textContent = fmt(s.counts.different + s.counts.onlySource + s.counts.onlyTarget + s.counts.failed);
-    $('lowMeta').textContent = fmt(s.counts.total) + ' objects \u00b7 ' + (s.compareMs / 1000).toFixed(2) + ' s';
-    $('dockTarget').textContent = sides.tgt.db ? 'target ' + sides.tgt.server + ' / ' + sides.tgt.db : '';
+    const midEl = $('midSection'); if (midEl) midEl.classList.remove('hide');
+    document.querySelector('.app').classList.add('has-result');
+    soft('stateSource').textContent = 'read in ' + (s.readMs / 1000).toFixed(1) + ' s';
+    soft('stateTarget').textContent = 'compared in ' + (s.compareMs / 1000).toFixed(2) + ' s';
     $('statusLast').textContent = 'Comparison finished in ' + (s.compareMs / 1000).toFixed(2) + ' s \u00b7 ' +
       fmt(s.counts.different) + ' different, ' + fmt(s.counts.onlySource) + ' missing in target, ' +
       fmt(s.counts.onlyTarget) + ' extra in target';
-    renderTrees(s.kinds);
-    renderFilter(s.kinds);
+    renderCounts(s.kinds);
     if (!syncState.loaded) loadSync();
     updateCompareState();
     if (!state.kind) { const first = s.kinds.find((k) => k.count > 0); if (first) state.kind = first.kind; }
@@ -317,46 +606,18 @@
   }
 
   function renderLiveRail(kinds) {
+    const total = kinds.reduce((n, k) => n + (k.read || 0), 0);
+    $('statusLast').textContent = 'Reading the schema: ' + fmt(total) + ' objects so far';
+  }
+
+  function renderCounts(kinds) {
     const order = ['Table', 'View', 'Procedure', 'Function', 'Trigger', 'Sequence', 'Synonym', 'Permission'];
-    kinds.sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
-    $('railRows').innerHTML = kinds.filter((k) => k.read > 0).map((k) =>
-      '<div class="rail-row"><div class="rr-top"><span class="rr-name">' + k.kind + 's</span><span class="rr-n">' + fmt(k.read) + ' read</span></div>' +
-      '<div class="mini"><i style="width:100%;background:var(--accent);opacity:.35"></i></div></div>').join('');
-  }
-
-  // the two object trees: one per side, type rows with their counts, the open type expanded
-  let lastKinds = [];
-  let treeChildren = { src: {}, tgt: {} };
-  const kindOrder = ['Table', 'View', 'Procedure', 'Function', 'Trigger', 'Sequence', 'Synonym', 'Permission'];
-
-  function renderTrees(kinds) {
-    if (kinds) lastKinds = kinds;
-    const sorted = [...lastKinds].sort((a, b) => kindOrder.indexOf(a.kind) - kindOrder.indexOf(b.kind));
-    const draw = (side) => {
-      const rows = sorted.filter((k) => k.count > 0).map((k) => {
-        const open = state.kind === k.kind;
-        return '<div class="trow ' + (open ? 'on' : '') + '" data-kind="' + esc(k.kind) + '">' +
-          '<span class="caret">' + (open ? '\u25be' : '\u25b8') + '</span>' + esc(k.kind) + 's' +
-          '<span class="n">' + fmt(k.count) + '</span></div>' + (open ? (treeChildren[side][k.kind] || '') : '');
-      }).join('');
-      return rows || '<div class="more">Nothing read yet.</div>';
-    };
-    $('treeSource').innerHTML = draw('src');
-    $('treeTarget').innerHTML = draw('tgt');
-    [...document.querySelectorAll('#treeSource .trow, #treeTarget .trow')].forEach((el) => el.addEventListener('click', () => {
-      state.kind = el.dataset.kind; state.selected = null;
-      $('filterKind').value = state.kind;
-      loadObjects();
-    }));
-    [...document.querySelectorAll('#treeSource .orow, #treeTarget .orow')].forEach((el) =>
-      el.addEventListener('click', () => select(el.dataset.key, el)));
-  }
-
-  function renderFilter(kinds) {
-    const sorted = [...kinds].sort((a, b) => kindOrder.indexOf(a.kind) - kindOrder.indexOf(b.kind));
+    const sorted = [...(kinds || [])].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
     $('filterKind').innerHTML = '<option value="">all types</option>' +
       sorted.filter((k) => k.count > 0).map((k) => '<option value="' + esc(k.kind) + '">' + esc(k.kind) + ' (' + fmt(k.count) + ')</option>').join('');
     $('filterKind').value = state.kind || '';
+    const cs = $('counts');
+    if (cs) [...cs.querySelectorAll('.cnt')].forEach((b) => b.classList.toggle('on', b.dataset.status === state.status));
   }
 
   let listToken = 0;
@@ -366,41 +627,33 @@
     const r = await fetch('api/objects/' + state.jobId + '?' + params);
     const j = await r.json();
     if (token !== listToken) return;
-    $('listKind').textContent = (state.kind || 'All') + (state.status === 'all' ? '' : ' · ' + label(state.status));
-    $('listCount').textContent = fmt(j.count) + ' shown';
-    renderChips();
     if (!j.items.length) {
       $('rows').innerHTML = '<div class="empty"><b>Nothing here</b><span>No object of this type matches the filter.</span></div>';
       return;
     }
     $('rows').innerHTML = j.items.map((o) =>
-      '<div class="row ' + (state.selected === o.key ? 'on' : '') + '" data-key="' + esc(o.key) + '">' +
-      '<span class="nm" title="' + esc(o.summary || '') + '"><span class="sch">' + esc(o.schema) + '.</span>' + esc(o.name) + '</span>' +
-      '<span class="typ">' + esc(o.kind) + '</span>' +
-      '<span class="chip ' + chipClass(o.status) + '">' + label(o.status) + '</span>' +
-      '<span class="num plus">' + (o.plus ? '+' + fmt(o.plus) : '') + '</span>' +
-      '<span class="num minus">' + (o.minus ? '\u2212' + fmt(o.minus) : '') + '</span></div>').join('');
+      '<div class="r ' + (state.selected === o.key ? 'on ' : '') + '" data-key="' + esc(o.key) + '" title="' + esc(o.summary || '') + '">' +
+      '<span class="dot ' + (ST_DOT[o.status] || 'ex') + '"></span>' +
+      '<span class="c1"><span class="nm"><span class="sch">' + esc(o.schema) + '.</span>' + esc(o.name) + '</span>' +
+      '<span class="ty">' + esc(shortType(o.kind)) + '</span></span>' +
+      '<span class="bdg ' + (ST_BDG[o.status] || 'ex') + '">' + (o.status === 'different' ? 'Changed' : label(o.status)) + '</span></div>').join('');
 
-    // the open type's children, per side: what only the source has never shows under the target
-    const children = (side) => {
-      const rows = j.items
-        .filter((o) => side === 'src' ? o.status !== 'onlytarget' : o.status !== 'onlysource')
-        .slice(0, 40)
-        .map((o) => '<div class="orow ' + (state.selected === o.key ? 'on' : '') + '" data-key="' + esc(o.key) + '">' +
-          '<span class="sch">' + esc(o.schema) + '.</span>' + esc(o.name) +
-          '<span class="pm">' + (side === 'src' && o.plus ? '+' + o.plus : side === 'tgt' && o.minus ? '\u2212' + o.minus : '') + '</span></div>').join('');
-      return rows + (j.items.length > 40 ? '<div class="more">' + fmt(j.items.length - 40) + ' more ' + esc(state.kind || '') + 's</div>' : '');
-    };
-    treeChildren = { src: { [state.kind]: children('src') }, tgt: { [state.kind]: children('tgt') } };
-    renderTrees();
-    [...$('rows').querySelectorAll('.row')].forEach((el) => el.addEventListener('click', () => select(el.dataset.key, el)));
+
+    [...$('rows').querySelectorAll('.r')].forEach((el) => el.addEventListener('click', () => select(el.dataset.key, el)));
+    sizeRows();
   }
 
-  function renderChips() {
-    const opts = [['all', 'All'], ['different', 'Different'], ['onlysource', 'Only source'], ['onlytarget', 'Only target'], ['failed', 'Failed']];
-    $('chips').innerHTML = opts.map(([v, l]) => '<span class="chip-f ' + (state.status === v ? 'on' : '') + '" data-status="' + v + '">' + l + '</span>').join('');
-    [...$('chips').querySelectorAll('.chip-f')].forEach((el) => el.addEventListener('click', () => { state.status = el.dataset.status; loadObjects(); }));
-  }
+  const countsEl = $('counts');
+  if (countsEl) [...countsEl.querySelectorAll('.cnt')].forEach((el) => el.addEventListener('click', () => {
+    state.status = el.dataset.status;
+    loadObjects();
+  }));
+
+  const showAllBtn = $('showAll');
+  if (showAllBtn) showAllBtn.addEventListener('click', async () => {
+    state.showAll = !state.showAll;
+    if (state.selected) await select(state.selected, $('rows').querySelector('.row.on'));
+  });
 
   $('search').addEventListener('input', (e) => {
     clearTimeout(window.__q);
@@ -409,114 +662,128 @@
 
   async function select(key, el) {
     state.selected = key;
-    [...$('rows').querySelectorAll('.row')].forEach((r) => r.classList.toggle('on', r === el));
+    [...$('rows').querySelectorAll('.r')].forEach((r) => r.classList.toggle('on', r === el));
     const r = await fetch('api/object/' + state.jobId + '?key=' + encodeURIComponent(key) + (state.showAll ? '&all=true' : ''));
     const d = await r.json();
+    state.selectedObj = d.name;
     renderDetail(d);
+    markSelectedStatement();
   }
 
+  // the statement for the selected object, tinted and scrolled into view
+  function markSelectedStatement() {
+    const list = $('syncList');
+    if (!list) return;
+    const nm = (state.selectedObj || '').split('.').pop().toLowerCase();
+    let hit = null;
+    [...list.querySelectorAll('.st')].forEach((el) => {
+      const objLast = (el.dataset.obj || '').split('.').pop().toLowerCase();
+      const on = !!nm && objLast === nm;
+      el.classList.toggle('on', on);
+      if (on && !hit) hit = el;
+    });
+    const pill = $('syncKind');
+    if (pill) pill.textContent = hit ? (hit.dataset.kind || 'T-SQL') : 'T-SQL';
+    if (hit) {
+      // the selected block's own first line sits at the top of the panel, never above it
+      const lr = list.getBoundingClientRect(), hr = hit.getBoundingClientRect();
+      list.scrollTop = Math.max(0, list.scrollTop + (hr.top - lr.top));
+    }
+  }
+
+  // the two panes: the same object from both databases, one row per aligned diff line, the
+  // differing lines carrying the amber wash and the inset bar on the side they belong to
   function renderDetail(d) {
-    const tabs = '<div class="tabs"><button class="tab-btn on" data-tab="diff">Difference</button><button class="tab-btn" data-tab="script">Script</button></div>';
-    let body;
+    const srcDb = (sides.src && sides.src.db) || 'source';
+    const tgtDb = (sides.tgt && sides.tgt.db) || 'target';
+    $('psrcDb').textContent = srcDb;
+    $('ptgtDb').textContent = tgtDb;
+    $('psrcObj').textContent = d.name;
+    $('ptgtObj').textContent = d.name;
+    const src = $('paneSrc'), tgt = $('paneTgt');
+    const note = (t) => '<div class="empty-note"><span class="t">' + t + '</span><span class="d">Nothing to show for this object.</span></div>';
+    const sa = $('showAll');
+    if (sa) { sa.classList.toggle('hidden', !d.code); sa.textContent = state.showAll ? 'Changes only' : 'Show all lines'; }
+
     if (d.code) {
       const changed = d.lines.filter((l) => l.status !== 'same' && !l.gap).length;
-      body = '<div class="det-b codewrap"><div class="codebar"><span>' + changed + ' changed lines</span>' +
-        '<span class="toggle" id="showAll" style="cursor:pointer">' + (state.showAll ? 'Show changes only' : 'Show all lines') + '</span></div>' +
-        '<div class="code">' + codeSide('SOURCE', d.lines, 'source') + codeSide('TARGET', d.lines, 'target') + '</div></div>';
+      const total = d.lines.filter((l) => !l.gap).length;
+      $('psrcMeta').textContent = changed + ' of ' + total + ' lines differ';
+      $('ptgtMeta').textContent = changed + ' of ' + total + ' lines differ';
+      const a = [], b = [];
+      d.lines.forEach((l) => {
+        if (l.gap) {
+          const h = '<div class="cl hunk"><span class="ln"></span><span class="tx">\u22ef ' + l.gapCount + ' unchanged lines</span></div>';
+          a.push(h); b.push(h); return;
+        }
+        const sCls = l.status === 'same' ? '' : (l.sourceText == null ? 'dph' : 'dch');
+        const tCls = l.status === 'same' ? '' : (l.targetText == null ? 'dph' : 'dch');
+        a.push('<div class="cl ' + sCls + '"><span class="ln">' + (l.sourceLine == null ? '' : l.sourceLine) + '</span>' +
+          '<span class="tx">' + (l.sourceText == null ? '' : hl(l.sourceText)) + '</span></div>');
+        b.push('<div class="cl ' + tCls + '"><span class="ln">' + (l.targetLine == null ? '' : l.targetLine) + '</span>' +
+          '<span class="tx">' + (l.targetText == null ? '' : hl(l.targetText)) + '</span></div>');
+      });
+      src.innerHTML = a.join('') || note('Empty definition');
+      tgt.innerHTML = b.join('') || note('Empty definition');
+      fitCode(src); fitCode(tgt);
     } else {
-      body = '<div class="det-b">' + (d.groups || []).map((g) =>
-        '<div class="grp">' + esc(g.group.toUpperCase()) + '</div><table class="props"><tr><th>Item</th><th>Source</th><th>Target</th><th></th></tr>' +
-        g.rows.map((row) => '<tr class="' + (row.status === 'same' ? '' : 'changed') + '">' +
-          '<td class="n">' + esc(row.name.split(':').pop()) + '</td>' +
-          '<td class="v">' + (row.source ? esc(stripOrder(row.source)) : '<span class="miss">not in source</span>') + '</td>' +
-          '<td class="v">' + (row.target ? esc(stripOrder(row.target)) : '<span class="miss">not in target</span>') + '</td>' +
-          '<td class="s"><span class="chip ' + facetClass(row.status) + '">' + facetLabel(row.status) + '</span></td></tr>').join('') +
-        '</table>').join('') + '</div>';
+      const a = [], b = [];
+      (d.groups || []).forEach((g) => {
+        const h = '<div class="cl hunk"><span class="ln"></span><span class="tx">' + esc(g.group.toUpperCase()) + '</span></div>';
+        a.push(h); b.push(h);
+        g.rows.forEach((row) => {
+          const cls = row.status === 'same' ? '' : 'dch';
+          const label2 = esc(row.name.split(':').pop()) + ': ';
+          a.push('<div class="cl ' + (row.source ? cls : 'dph') + '"><span class="ln"></span><span class="tx">' + label2 +
+            (row.source ? esc(stripOrder(row.source)) : 'not in source') + '</span></div>');
+          b.push('<div class="cl ' + (row.target ? cls : 'dph') + '"><span class="ln"></span><span class="tx">' + label2 +
+            (row.target ? esc(stripOrder(row.target)) : 'not in target') + '</span></div>');
+        });
+      });
+      src.innerHTML = a.join('') || note('No properties');
+      tgt.innerHTML = b.join('') || note('No properties');
+      fitCode(src); fitCode(tgt);
     }
-    $('detail').innerHTML = '<div class="det-h"><span class="obj">' + esc(d.name) + '</span>' +
-      '<span class="chip ' + chipClass(d.status) + '">' + label(d.status) + '</span>' +
-      '<span class="meta">' + esc(d.kind) + (d.summary ? ' · ' + esc(d.summary) : '') + '</span>' + tabs + '</div>' + body;
-    $('detail').querySelector('[data-tab="script"]').addEventListener('click', openScript);
-    const sa = $('showAll');
-    if (sa) sa.addEventListener('click', async () => { state.showAll = !state.showAll; await select(state.selected, $('rows').querySelector('.row.on')); });
   }
-
-  function codeSide(labelText, lines, side) {
-    const rows = lines.map((l) => {
-      if (l.gap) return '<div class="hunk">… ' + l.gapCount + ' unchanged lines</div>';
-      const no = side === 'source' ? l.sourceLine : l.targetLine;
-      const text = side === 'source' ? l.source : l.target;
-      const cls = l.status === 'same' ? '' : l.status === 'changed' ? (side === 'source' ? 'rem' : 'add') : (l.status === 'added' ? 'add' : 'rem');
-      return '<div class="ln ' + cls + '"><span class="no">' + (no ?? '') + '</span><span class="tx">' + (text || '') + '</span></div>';
-    }).join('');
-    return '<div class="side"><div class="side-h">' + labelText + '</div><pre>' + rows + '</pre></div>';
-  }
-
-  async function openScript() {
-    $('drawer').classList.remove('hide');
-    const r = await fetch('api/script/' + state.jobId);
-    const s = await r.json();
-    state.script = s;
-    const firstWithStatements = s.groups.find((g) => g.statements.length);
-    state.scriptGroup = firstWithStatements ? firstWithStatements.group : s.groups[0].group;
-    $('scriptCount').textContent = fmt(s.count);
-    $('scriptDestructive').textContent = fmt(s.destructiveExcluded);
-    $('scriptArrow').textContent = ($('srcLabel').textContent || '') + ' → ' + ($('tgtLabel').textContent || '');
-    $('scriptFootNote').innerHTML = s.destructiveExcluded
-      ? '<span class="warn">' + s.destructiveExcluded + ' destructive statements are excluded:</span> ' +
-        s.destructiveExcludedByKind.map((k) => k.count + ' ' + k.kind).join(', ') + '. Nothing in this list deletes data.'
-      : 'No destructive statements were held back.';
-    renderScript();
-  }
-
-  function renderScript() {
-    const s = state.script;
-    $('scriptTabs').innerHTML = s.groups.map((g) => '<div class="dr-tab ' + (state.scriptGroup === g.group ? 'on' : '') + '" data-group="' + g.group + '">' + g.group + ' <span class="c">' + g.statements.length + '</span></div>').join('');
-    [...$('scriptTabs').querySelectorAll('.dr-tab')].forEach((el) => el.addEventListener('click', () => { state.scriptGroup = el.dataset.group; renderScript(); }));
-    const g = s.groups.find((x) => x.group === state.scriptGroup);
-    $('scriptList').innerHTML = g && g.statements.length
-      ? g.statements.map((st, i) => '<div class="st" data-i="' + i + '" style="cursor:pointer">' + esc(st.text.split('\n')[0]) + '</div>').join('')
-      : '<div class="st go">Nothing in this group.</div>';
-    [...$('scriptList').querySelectorAll('.st')].forEach((el) => el.addEventListener('click', () => {
-      const st = g.statements[+el.dataset.i];
-      if (st) $('scriptPreviewBody').textContent = st.text;
-    }));
-    if (g && g.statements.length) $('scriptPreviewBody').textContent = g.statements[0].text;
-  }
-
-  $('closeDrawer').addEventListener('click', () => $('drawer').classList.add('hide'));
-  $('copyScript').addEventListener('click', async () => {
-    if (!state.script) return;
-    await navigator.clipboard.writeText(state.script.all);
-    $('copyScript').textContent = 'Copied';
-    setTimeout(() => ($('copyScript').textContent = 'Copy'), 1200);
-  });
-  $('downloadScript').addEventListener('click', () => {
-    if (!state.script) return;
-    const blob = new Blob([state.script.all], { type: 'text/plain;charset=utf-8' });
-    const a = document.createElement('a');
-    a.href = URL.createObjectURL(blob);
-    a.download = 'sync-script.sql';
-    a.click();
-    URL.revokeObjectURL(a.href);
-  });
 
   // sync stage ------------------------------------------------------------------------------
   const syncState = { items: [], selected: new Set(), loaded: false };
 
-  function showView(v) {
-    [...$('viewTabs').querySelectorAll('[data-view]')].forEach((b) => b.classList.toggle('on', b.dataset.view === v));
-    $('paneObjects').classList.toggle('hide', v !== 'objects');
-    $('paneLog').classList.toggle('hide', v !== 'log');
-    $('paneDetail').classList.toggle('hide', v !== 'detail');
-    document.querySelector('.lowbody').classList.toggle('dock-wide', v === 'sync');
-    $('syncView').classList.remove('hide');
-    if ((v === 'sync' || v === 'log') && !syncState.loaded) loadSync();
+  // A script built for one pair of databases must never be applied to another. Any change to a
+  // server, login, auth mode, password or picked database clears the plan: the list, the selected
+  // statements, the open confirmation and the result all go, and a fresh compare plus a fresh
+  // confirmation are needed before anything can execute.
+  function invalidatePlan(why) {
+    const had = syncState.loaded || syncState.items.length > 0;
+    syncState.items = [];
+    syncState.selected = new Set();
+    syncState.loaded = false;
+    const script = $('syncScript'); if (script) script.textContent = '';
+    const counts = $('syncCounts'); if (counts) counts.innerHTML = '<b>0</b> statements';
+    paintFooter();
+    paintPrimary();
+    const exec = $('syncExecute'); if (exec) exec.disabled = true;
+    const cf = $('execBar'); if (cf) { cf.classList.add('hidden'); cf.innerHTML = ''; }
+    const cf2 = $('syncConfirm'); if (cf2) { cf2.classList.add('hide'); cf2.innerHTML = ''; }
+    const res = $('syncResult'); if (res) { res.classList.add('hide'); res.innerHTML = ''; }
+    if (had) {
+      $('syncList').innerHTML = '<div class="empty"><b>Plan cleared</b><span>' + esc(why) +
+        ' Compare the two databases again; the script and its confirmation are rebuilt from the new comparison.</span></div>';
+      $('statusLast').textContent = 'Connection changed: the pending plan was cleared. Compare again before executing anything.';
+    }
+    paintDockTarget();
   }
-  $('viewTabs').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-view]');
-    if (b) showView(b.dataset.view);
-  });
+
+  const connControls = '.dbrow, .authbtn, #srcServer, #tgtServer, #srcUser, #tgtUser, #srcPass, #tgtPass, #sysSource, #sysTarget';
+  document.addEventListener('input', (e) => {
+    if (e.target && e.target.closest && e.target.closest(connControls)) invalidatePlan('A connection field changed.');
+  }, true);
+  document.addEventListener('click', (e) => {
+    const el = e.target && e.target.closest ? e.target.closest(connControls) : null;
+    if (!el) return;
+    if (el.id === 'srcPass' || el.id === 'tgtPass') return; // typing is handled by the input listener
+    invalidatePlan('A connection was changed.');
+  }, true);
 
   async function loadSync() {
     if (!state.jobId) return;
@@ -532,27 +799,46 @@
 
   function renderSyncList() {
     const items = syncState.items;
-    const caption = '<div class="list-cap">Statements in this run</div>';
-    $('syncList').innerHTML = caption + (items.length ? items.map((s) =>
-      '<label class="srow ' + (syncState.selected.has(s.index) ? 'on ' : '') + (s.destructive ? 'dest' : '') + '">' +
-      '<input type="checkbox" data-i="' + s.index + '"' + (syncState.selected.has(s.index) ? ' checked' : '') + '>' +
-      '<span class="lbl"><span class="nm">' + esc(s.objectName) + '</span><span class="kd">' + esc(s.kind) + ' &middot; ' + esc(s.group) + '</span></span>' +
-      '<span class="flag ' + (s.destructive ? '' : 'add') + '">' + (s.destructive ? 'destructive' : 'additive') + '</span></label>').join('')
-      : '<div class="empty" style="border:0;background:transparent"><b>Nothing to sync</b><span>The two databases already match.</span></div>');
-    [...$('syncList').querySelectorAll('input')].forEach((el) => el.addEventListener('change', () => {
+    if (!items.length) {
+      $('syncList').innerHTML = '<div class="empty-note"><span class="t">' +
+        (state.jobId ? 'Nothing to sync' : 'No script yet') + '</span><span class="d">' +
+        (state.jobId ? 'The two databases already match.' : 'The statements to sync appear here after a compare.') +
+        '</span></div>';
+      renderSyncScript();
+      return;
+    }
+    $('syncList').innerHTML = items.map((s) => {
+      const on = syncState.selected.has(s.index);
+      const lines = String(s.text || '').replace(/\r/g, '').split('\n');
+      const shown = lines.slice(0, 40);
+      const more = lines.length - shown.length;
+      const body = shown.map((ln, i) => '<div class="cl"><span class="ln">' + (i + 1) + '</span><span class="tx">' + hl(ln) + '</span></div>').join('') +
+        (more > 0 ? '<div class="cl hunk"><span class="ln"></span><span class="tx">\u22ef ' + more + ' more lines</span></div>' : '');
+      return '<div class="st ' + (s.destructive ? 'dstr' : '') + '" data-i="' + s.index + '" data-obj="' + esc(s.objectName || '') + '" data-kind="' + esc(s.kind || '') + '">' +
+        '<div class="cl shdr"><input type="checkbox" data-i="' + s.index + '"' + (on ? ' checked' : '') + ' />' +
+        '<span class="cm">-- ' + esc(s.objectName || '') + ' \u00b7 ' + esc(s.kind || '') + '</span>' +
+        '<span class="flag ' + (s.destructive ? 'd' : '') + '">' + (s.destructive ? 'destructive' : 'additive') + '</span></div>' + body + '</div>';
+    }).join('');
+    [...$('syncList').querySelectorAll('input[type=checkbox]')].forEach((el) => el.addEventListener('change', () => {
       const i = +el.dataset.i;
       if (el.checked) syncState.selected.add(i); else syncState.selected.delete(i);
       renderSyncList();
+      markSelectedStatement();
+      renderSyncScript();
     }));
+    markSelectedStatement();
+    fitCode($('syncList'));
     renderSyncScript();
   }
 
   function renderSyncScript() {
     const chosen = syncState.items.filter((s) => syncState.selected.has(s.index));
     const dest = chosen.filter((s) => s.destructive).length;
-    $('syncCounts').innerHTML = '<b>' + chosen.length + '</b>/<b>' + syncState.items.length +
-      '</b> selected &middot; ' + dest + ' destructive';
-    $('syncExecute').disabled = chosen.length === 0;
+    $('syncCounts').innerHTML = syncState.items.length + ' statement' + (syncState.items.length === 1 ? '' : 's') +
+      ' &middot; ' + syncState.items.filter((x) => x.destructive).length + ' destructive';
+    const ex = $('syncExecute'); if (ex) ex.disabled = chosen.length === 0;
+    paintFooter();
+    paintPrimary();
     $('syncScript').textContent = chosen.length
       ? '-- Schema Compare sync script\n-- target only\n\n' + chosen.map((s) =>
           '-- ' + s.kind + ': ' + s.objectName + (s.destructive ? '  [destructive]' : '') + '\n' +
@@ -572,7 +858,25 @@
     URL.revokeObjectURL(a.href);
   });
 
-  $('syncExecute').addEventListener('click', async () => {
+  function askRun() {
+    const chosen = syncState.items.filter((s) => syncState.selected.has(s.index));
+    if (!chosen.length) return;
+    const dest = chosen.filter((s) => s.destructive).length;
+    const skipped = syncState.items.filter((x) => x.destructive).length;
+    const t = sides.tgt;
+    const bar = $('execBar');
+    bar.classList.remove('hidden');
+    bar.innerHTML = '<b>Run ' + chosen.length + ' statement' + (chosen.length === 1 ? '' : 's') + ' on ' + esc(t.server || 'the target server') + ' / ' + esc(t.db || 'no database') + '?</b>' +
+      '<span class="note">' + (dest ? dest + ' destructive included in this run.' : skipped + ' destructive statements stay unchecked and are skipped.') + '</span>' +
+      '<span class="rt"><button type="button" class="primary" id="cfRun" style="height:28px;padding:0 12px">Run</button>' +
+      '<button type="button" class="ghost" id="cfCancel">Cancel</button></span>';
+    $('cfCancel').addEventListener('click', () => { bar.classList.add('hidden'); bar.innerHTML = ''; });
+    $('cfRun').addEventListener('click', () => { bar.classList.add('hidden'); bar.innerHTML = ''; runPlan(); });
+  }
+  const exBtn = $('syncExecute');
+  if (exBtn) exBtn.addEventListener('click', askRun);
+
+  async function runPlan() {
     const indices = [...syncState.selected].sort((a, b) => a - b);
     if (!indices.length) return;
     $('syncExecute').disabled = true;
@@ -588,7 +892,7 @@
       if (j.ok) {
         // a successful run is followed by a fresh compare, so the counts above are never stale
         let how = 'the same databases were compared again';
-        if (!j.simulated && sides.src.db && sides.tgt.db) { $('compareBtn').click(); how = 'a new compare of the two databases started'; }
+        if (!j.simulated && sides.src.db && sides.tgt.db) { runCompare(); how = 'a new compare of the two databases started'; }
         else if (state.jobId) { await loadSummary(); how = 'the sample snapshot was read again'; }
         const note = document.createElement('div');
         note.className = 'paths';
@@ -598,9 +902,10 @@
     } catch (e) {
       $('syncResult').innerHTML = '<div class="rh"><span class="bad">The run could not start</span></div><div class="paths">' + esc(String(e)) + '</div>';
     } finally {
-      $('syncExecute').disabled = syncState.selected.size === 0;
+      const ex = $('syncExecute'); if (ex) ex.disabled = syncState.selected.size === 0;
+      paintFooter(); paintPrimary();
     }
-  });
+  }
 
   function renderSyncResult(j) {
     const el = $('syncResult');
@@ -623,12 +928,6 @@
     const paths = '<div class="paths">rollback script: ' + esc(j.rollbackFile || 'not written') +
       (j.logFile ? '<br>execution log: ' + esc(j.logFile) : '') + '</div>';
     el.innerHTML = head + err + rowsWrap + paths;
-    $('logBody').innerHTML = '<div class="log-head">' + (j.ok ? 'Committed' : 'Rolled back') +
-      ' \u00b7 ' + (j.statements.length) + ' statements \u00b7 ' + (j.elapsedMs || 0) + ' ms' +
-      (j.simulated ? ' \u00b7 sample run' : '') + '</div>' +
-      (j.cause ? '<div class="paths">' + esc(j.cause) + (j.hint ? ' \u2014 ' + esc(j.hint) : '') + '</div>' : '') +
-      rowsWrap + paths +
-      (j.ok ? '<div class="paths"><span class="good">Comparison refreshed</span></div>' : '');
   }
 
   async function startDemo(kind) {
@@ -637,8 +936,8 @@
     if (!r.ok) return;
     const j = await r.json();
     state.jobId = j.jobId;
-    ['src', 'tgt'].forEach((k) => { $('form' + cap(k)).classList.add('hide'); $('prog' + cap(k)).classList.remove('hide'); });
-    $('dotSource').classList.add('busy'); $('dotTarget').classList.add('busy');
+    ['src', 'tgt'].forEach((k) => { closePops(null); soft('prog' + cap(k)).classList.remove('hide'); });
+    soft('dotSource').classList.add('busy'); soft('dotTarget').classList.add('busy');
     if (kind === 'midread') {
       await new Promise((res) => setTimeout(res, 700));
       paintProgress(await (await fetch('api/progress/' + state.jobId)).json());
@@ -647,97 +946,61 @@
     paintProgress(await (await fetch('api/progress/' + state.jobId)).json());
     await loadSummary();
     // demo picks so the persistent database switcher has something to show (SAMPLE DATA)
-    sides.src.server = 'SRV-ERP01\\MAIN'; sides.src.db = 'erp_prod';
-    sides.tgt.server = 'SRV-ERP01\\MAIN'; sides.tgt.db = 'erp_staging';
-    refreshPicked('src'); refreshPicked('tgt');
+    sides.src.server = 'SRV-SQL01'; sides.src.db = 'ICS_ZOOM_PROD';
+    sides.tgt.server = 'SRV-SQL02\\ICS'; sides.tgt.db = 'ICS_ZOOM_TEST';
+    const mk = (names, compat) => names.map((n) => ({ name: n, system: false, state: 'ONLINE', recovery: 'FULL', compat: compat }));
+    sides.src.dbs = mk(['ICS_ZOOM_PROD', 'ICS_ZOOM_BACKUP', 'ICS_ZOOM_OLD', 'HR_CLOCK', 'HR_CLOCK_ARCH', 'SALES_REPORT', 'SALES_ARCHIVE', 'GEN_LEDGER', 'DOC_ARCHIVE', 'ST_ITEM', 'FIN_YEAR_2024'], '150');
+    sides.tgt.dbs = mk(['ICS_ZOOM_TEST', 'ICS_ZOOM_DEV', 'ICS_ZOOM_STAGE', 'HR_CLOCK_TEST', 'HR_CLOCK_DEV', 'SALES_REPORT_TEST', 'SALES_REPORT_DEV', 'GEN_LEDGER_DEV', 'DOC_ARCHIVE_DEV', 'ST_ITEM_TEST', 'FIN_YEAR_2023'], '140');
+    $('srcServer').value = sides.src.server; $('tgtServer').value = sides.tgt.server;
+    $('srcUser').value = 'sa'; $('tgtUser').value = 'sa';
+    $('srcPass').value = ''; $('tgtPass').value = '';
+    sides.src.connected = true; sides.tgt.connected = true;
+    sides.src.edition = 'SQL Server 2019'; sides.tgt.edition = 'SQL Server 2016';
+    sides.src.user = 'sa'; sides.tgt.user = 'sa';
+    paintSide('src'); paintSide('tgt');
+    paintStatus();
     state.kind = 'Procedure'; await loadObjects();
-    const row = [...$('rows').querySelectorAll('.row')].find((el) => el.textContent.includes('SP_ISSUE_SAVE'));
-    if (row) await select(row.dataset.key, row);
-    if (kind === 'script') await openScript();
+
   }
 
-  // ---- saved connections rail --------------------------------------------------------------
-  let savedConnections = [];
-
-  async function loadSavedConnections() {
-    try {
-      const r = await fetch('api/connections');
-      if (!r.ok) return;
-      const j = await r.json();
-      savedConnections = j.connections || [];
-      if (j.protection) {
-        $('railProtect').textContent = 'Passwords encrypted with ' + j.protection + '.';
-        $('credNote').textContent = 'The password is remembered on this machine, encrypted with ASP.NET Core Data Protection (' +
-          j.protection + '). It is never stored in plain text, never logged, and never sent back to this page.';
-      }
-      renderSavedConnections();
-    } catch { /* the rail is a convenience: the cards still work without it */ }
+  // ---- the two database dropdowns ---------------------------------------------------------
+  const popFor = (k) => $('pop' + cap(k));
+  function closePops(except) {
+    for (const k of ['src', 'tgt']) {
+      if (k === except) continue;
+      const pop = popFor(k);
+      if (pop) pop.classList.add('hide');
+      const btn = $('pick' + cap(k));
+      if (btn) btn.setAttribute('aria-expanded', 'false');
+    }
   }
-
-  function renderSavedConnections() {
-    const q = ($('railSearch').value || '').toLowerCase();
-    const rows = savedConnections.filter((c) =>
-      !q || (c.server + ' ' + c.database + ' ' + c.user).toLowerCase().includes(q));
-    $('railRows').innerHTML = rows.length ? rows.map((c) => {
-      const when = c.lastUsed ? new Date(c.lastUsed).toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' }) : '';
-      const auth = c.auth === 'windows' ? 'Windows auth' : 'SQL auth';
-      const here = (sides.src.server === c.server && sides.src.db === c.database) ||
-                   (sides.tgt.server === c.server && sides.tgt.db === c.database);
-      return '<button type="button" class="srow2 ' + (here ? 'on' : '') + '" data-server="' + esc(c.server) + '" data-user="' + esc(c.user) +
-        '" data-auth="' + esc(c.auth) + '" data-db="' + esc(c.database) + '">' +
-        '<span class="n"><i></i>' + esc(c.database || c.server) + '</span>' +
-        '<span class="m">' + esc(c.server) + ' &middot; ' + esc(c.user || auth) + ' &middot; ' + auth +
-        '<span class="when">' + esc(when) + '</span></span></button>';
-    }).join('') : '<div class="rail-empty">Nothing saved yet. Connect a database and it is kept here.</div>';
-
-    [...$('railRows').querySelectorAll('.srow2')].forEach((el) => el.addEventListener('click', (e) =>
-      useSaved(el, (e.ctrlKey || e.metaKey) ? 'tgt' : 'src')));
+  for (const k of ['src', 'tgt']) {
+    const pick = $('pick' + cap(k));
+    if (pick) pick.addEventListener('click', () => { const first = $(k + 'Server'); if (first) first.focus(); });
   }
-
-  async function useSaved(el, k) {
-    const s = sides[k];
-    s.server = el.dataset.server; s.user = el.dataset.user; s.auth = el.dataset.auth || 'sql';
-    s.storedPass = true;
-    $(k + 'Server').value = s.server;
-    $(k + 'User').value = s.user;
-    setAuth(k, s.auth);
-    const pass = $(k + 'Pass');
-    pass.value = ''; pass.placeholder = 'saved password in use'; pass.dataset.stored = '1';
-    $('stored' + cap(k)).classList.remove('hide');
-    $('form' + cap(k)).classList.remove('hide');
-    refreshPicked(k);
-    await loadDatabases(k);
-    if (el.dataset.db) { s.db = el.dataset.db; refreshPicked(k); renderDbList(k, ''); }
-    renderSavedConnections();
-  }
-
-  $('railSearch').addEventListener('input', renderSavedConnections);
-  $('railAdd').addEventListener('click', () => {
-    $('formSource').classList.remove('hide');
-    $('srcServer').focus();
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape') return;
+    closePickers();
+    closePops(null);
+  });
+  document.addEventListener('click', (e) => {
+    const b = e.target && e.target.closest ? e.target.closest('[data-change]') : null;
+    if (!b) return;
+    const k = b.dataset.change;
+    sides[k].connected = false;
+    sides[k].dbs = [];
+    sides[k].db = '';
+    paintSide(k);
+    invalidatePlan('A connection was changed.');
+    const first = $(k + 'Server');
+    if (first) first.focus();
   });
 
-  // ---- swap, filter, status ----------------------------------------------------------------
-  function swapSides() {
-    const a = sides.src, b = sides.tgt;
-    for (const key of ['server', 'auth', 'user', 'pass', 'db']) { const t = a[key]; a[key] = b[key]; b[key] = t; }
-    const stored = a.storedPass; a.storedPass = b.storedPass; b.storedPass = stored;
-    const dbs = a.dbs; a.dbs = b.dbs; b.dbs = dbs;
-    for (const k of ['src', 'tgt']) {
-      $(k + 'Server').value = sides[k].server;
-      $(k + 'User').value = sides[k].user;
-      setAuth(k, sides[k].auth);
-      const p = $(k + 'Pass');
-      p.value = ''; p.placeholder = sides[k].storedPass ? 'saved password in use' : '';
-      $('stored' + cap(k)).classList.toggle('hide', !sides[k].storedPass);
-      refreshPicked(k);
-      if (sides[k].dbs.length) { $('dbField' + cap(k)).classList.remove('hide'); renderDbList(k, ''); }
-    }
-    paintStatus();
-    renderSavedConnections();
-  }
-  $('swapBtn').addEventListener('click', swapSides);
-  $('swapBtn2').addEventListener('click', swapSides);
+  $('filterStatus').addEventListener('change', (e) => {
+    state.status = e.target.value || 'all';
+    state.selected = null;
+    if (state.jobId) loadObjects();
+  });
 
   $('filterKind').addEventListener('change', (e) => {
     state.kind = e.target.value || null;
@@ -747,156 +1010,17 @@
 
   function paintStatus() {
     const ok = (s) => s.server && s.db;
-    const src = $('statusSource'), tgt = $('statusTarget');
-    if (src) src.innerHTML = '<i class="dot ' + (ok(sides.src) ? '' : 'idle') + '"></i>' +
-      (ok(sides.src) ? 'Source connected' : 'Source not connected');
-    if (tgt) tgt.innerHTML = '<i class="dot ' + (ok(sides.tgt) ? '' : 'idle') + '"></i>' +
-      (ok(sides.tgt) ? 'Target connected' : 'Target not connected');
-    const sw = $('swState');
-    if (sw) sw.innerHTML = '<i class="dot ' + (ok(sides.src) && ok(sides.tgt) ? '' : 'idle') + '"></i>' +
-      (ok(sides.src) && ok(sides.tgt) ? 'both connected' : 'not connected');
+    $('statusSource').innerHTML = '<i class="dot ' + (ok(sides.src) ? '' : 'idle') + '"></i>' +
+      (ok(sides.src) ? 'Source: ' + esc(sides.src.server) + ' / ' + esc(sides.src.db) : 'Source not connected');
+    $('statusTarget').innerHTML = '<i class="dot ' + (ok(sides.tgt) ? '' : 'idle') + '"></i>' +
+      (ok(sides.tgt) ? 'Target: ' + esc(sides.tgt.server) + ' / ' + esc(sides.tgt.db) : 'Target not connected');
+    paintDockTarget();
   }
 
-  // ---- menus ------------------------------------------------------------------------------
-  const menuItems = {
-    file: [['Saved connections', 'rail'], ['New comparison', 'reset']],
-    edit: [['Swap source and target', 'swap'], ['Clear the search', 'clearfilter']],
-    view: [['Differences', 'view:objects'], ['Sync script', 'view:sync'], ['Execution log', 'view:log'],
-           ['Object details', 'view:detail'], ['-'], ['Light', 'theme:light'], ['Dark', 'theme:dark']],
-    compare: [['Compare schemas', 'compare'], ['Test both connections', 'testboth']],
-    sync: [['Copy the script', 'copy'], ['Download the script', 'download'], ['Execute on target', 'execute']],
-    tools: [['Saved connections', 'rail'], ['Forget every saved password', 'forget']],
-    window: [['Hide saved connections', 'railhide'], ['Show saved connections', 'railshow']],
-    help: [['About Schema Compare', 'about']]
-  };
-
-  function closeMenus() {
-    $('dropdown').classList.add('hide');
-    $('pairsMenu').classList.add('hide');
-    [...$('menus').children].forEach((b) => b.classList.remove('on'));
-  }
-
-  $('menus').addEventListener('click', (e) => {
-    const b = e.target.closest('[data-menu]');
-    if (!b) return;
-    const open = !$('dropdown').classList.contains('hide') && b.classList.contains('on');
-    closeMenus();
-    if (open) return;
-    b.classList.add('on');
-    $('dropdown').innerHTML = (menuItems[b.dataset.menu] || []).map(([label, action]) =>
-      label === '-' ? '<div class="sep"></div>' :
-        '<button type="button" class="mi" data-action="' + action + '">' + esc(label) + '</button>').join('');
-    const r = b.getBoundingClientRect();
-    $('dropdown').style.left = Math.max(6, r.left) + 'px';
-    $('dropdown').classList.remove('hide');
-  });
-
-  $('dropdown').addEventListener('click', async (e) => {
-    const mi = e.target.closest('[data-action]');
-    if (!mi) return;
-    const action = mi.dataset.action;
-    closeMenus();
-    if (action.startsWith('view:')) return showView(action.slice(5));
-    if (action.startsWith('theme:')) return setTheme(action.slice(6));
-    switch (action) {
-      case 'rail': $('railSearch').focus(); break;
-      case 'railhide': document.querySelector('.savedrail').classList.add('hide'); break;
-      case 'railshow': document.querySelector('.savedrail').classList.remove('hide'); break;
-      case 'swap': swapSides(); break;
-      case 'clearfilter': $('search').value = ''; state.q = ''; loadObjects(); break;
-      case 'compare': $('compareBtn').click(); break;
-      case 'testboth': $('testBoth').click(); break;
-      case 'copy': $('syncCopy').click(); break;
-      case 'download': $('syncDownload').click(); break;
-      case 'execute': if (!$('syncExecute').disabled) $('syncExecute').click(); break;
-      case 'reset': $('resetBtn').click(); break;
-      case 'forget':
-        await fetch('api/connection/forget', { method: 'POST' });
-        for (const k of ['src', 'tgt']) {
-          sides[k].storedPass = false;
-          $('stored' + cap(k)).classList.add('hide');
-          const p = $(k + 'Pass'); p.placeholder = ''; delete p.dataset.stored;
-        }
-        await loadSavedConnections();
-        break;
-      case 'about':
-        $('dropdown').innerHTML = '<div class="mi">Schema Compare &middot; reads schema only</div>' +
-          '<div class="mi">Tables, views, procedures, functions, triggers, sequences, synonyms, permissions.</div>' +
-          '<div class="mi">Catalog reads only: never table data. Sync writes to the target only, in one transaction.</div>';
-        $('dropdown').classList.remove('hide');
-        break;
-    }
-  });
-
-  // recent pairs: kept in this browser, no server state
-  function loadPairs() {
-    let pairs = [];
-    try { pairs = JSON.parse(localStorage.getItem('pairs') || '[]'); } catch { pairs = []; }
-    $('pairsCount').textContent = '(' + pairs.length + ')';
-    $('pairsMenu').innerHTML = pairs.length ? pairs.map((p, i) =>
-      '<button type="button" class="mi" data-pair="' + i + '">' + esc(p.src) + ' &rarr; ' + esc(p.tgt) +
-      '<span class="k">' + esc(p.when || '') + '</span></button>').join('')
-      : '<div class="mi">No pairs yet. Every comparison is remembered here.</div>';
-    [...$('pairsMenu').querySelectorAll('[data-pair]')].forEach((el) => el.addEventListener('click', async () => {
-      const p = pairs[+el.dataset.pair];
-      $('pairsMenu').classList.add('hide');
-      sides.src.server = p.srcServer; sides.src.db = p.src; sides.tgt.server = p.tgtServer; sides.tgt.db = p.tgt;
-      sides.src.storedPass = true; sides.tgt.storedPass = true;
-      for (const k of ['src', 'tgt']) {
-        $(k + 'Server').value = sides[k].server;
-        $('stored' + cap(k)).classList.remove('hide');
-        refreshPicked(k);
-      }
-      $('compareBtn').click();
-    }));
-  }
-
-  function rememberPair() {
-    if (!sides.src.db || !sides.tgt.db) return;
-    let pairs = [];
-    try { pairs = JSON.parse(localStorage.getItem('pairs') || '[]'); } catch { pairs = []; }
-    const entry = {
-      src: sides.src.db, tgt: sides.tgt.db, srcServer: sides.src.server, tgtServer: sides.tgt.server,
-      when: new Date().toLocaleString(undefined, { month: 'short', day: 'numeric', hour: '2-digit', minute: '2-digit' })
-    };
-    pairs = [entry, ...pairs.filter((p) => !(p.src === entry.src && p.tgt === entry.tgt && p.srcServer === entry.srcServer && p.tgtServer === entry.tgtServer))].slice(0, 8);
-    localStorage.setItem('pairs', JSON.stringify(pairs));
-    loadPairs();
-  }
-
-  $('pairsBtn').addEventListener('click', (e) => {
-    e.stopPropagation();
-    const open = !$('pairsMenu').classList.contains('hide');
-    closeMenus();
-    if (open) return;
-    loadPairs();
-    $('pairsMenu').classList.remove('hide');
-  });
-
-  document.addEventListener('click', (e) => {
-    if (!e.target.closest('#menus') && !e.target.closest('#dropdown') &&
-        !e.target.closest('#pairsBtn') && !e.target.closest('#pairsMenu')) closeMenus();
-  });
-
-  // after every comparison the pair is remembered and the rail shows the latest use
-  const originalLoadSummary = loadSummary;
-  loadSummary = async function () {
-    await originalLoadSummary();
-    rememberPair();
-    loadSavedConnections();
-  };
-
+  paintSide('src');
+  paintSide('tgt');
   paintStatus();
-  loadPairs();
-  loadSavedConnections();
-
+  if (!state.jobId) renderSyncList();
   if (pageQuery.get('demo')) startDemo(pageQuery.get('demo'));
 
-  const fmt = (n) => (n ?? 0).toLocaleString('en-US');
-  const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
-  const stripOrder = (s) => String(s).replace(/^\d{5}\|/, '');
-  const label = (s) => ({ all: 'All', same: 'Same', different: 'Different', onlysource: 'Only source', onlytarget: 'Only target', failed: 'Failed' }[s] || s);
-  const chipClass = (s) => ({ same: 'same', different: 'diff', onlysource: 'src', onlytarget: 'tgt', failed: 'fail' }[s] || 'same');
-  const facetClass = (s) => ({ same: 'same', changed: 'diff', added: 'src', removed: 'tgt' }[s] || 'same');
-  const facetLabel = (s) => ({ same: 'Same', changed: 'Changed', added: 'Added', removed: 'Removed' }[s] || s);
 })();
