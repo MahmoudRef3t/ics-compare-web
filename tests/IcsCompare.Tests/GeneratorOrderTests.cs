@@ -102,4 +102,45 @@ public class GeneratorOrderTests
         var batches = SyncRunner.Batches("SELECT 1;\nGO\nSELECT 2;\nGO\n");
         Assert.Equal(2, batches.Count);
     }
+
+    [Fact]
+    public void DroppingAColumnDropsTheDefaultBoundToItFirst()
+    {
+        // the sync path built its script from the same comparison: the target has OLD_FLAG with a
+        // default bound to it, the source does not have the column at all
+        var tgtTable = new SchemaObject { Kind = ObjectKind.Table, Schema = "dbo", Name = "ST_ISSUE" };
+        tgtTable.Facets["column:OLD_FLAG"] = "00001|bit NOT NULL"; tgtTable.FacetGroups["column:OLD_FLAG"] = "Columns";
+        tgtTable.Facets["default:DF_ST_ISSUE_OLD"] = "DEFAULT ((0)) FOR [OLD_FLAG]"; tgtTable.FacetGroups["default:DF_ST_ISSUE_OLD"] = "Defaults";
+        var tgt = new DatabaseSnapshot { Server = "S", Database = "D" }; tgt.Objects[tgtTable.Key] = tgtTable;
+
+        var srcTable = new SchemaObject { Kind = ObjectKind.Table, Schema = "dbo", Name = "ST_ISSUE" };
+        srcTable.Facets["column:ISSUE_NO"] = "00001|int NOT NULL"; srcTable.FacetGroups["column:ISSUE_NO"] = "Columns";
+        var src = new DatabaseSnapshot { Server = "S", Database = "D" }; src.Objects[srcTable.Key] = srcTable;
+
+        var script = ScriptGenerator.Generate(SchemaComparer.Compare(src, tgt), new ScriptOptions { IncludeDestructive = true });
+        var texts = script.Statements.Select(x => x.Text).ToList();
+        var dropConstraint = texts.FindIndex(t => t.Contains("DROP CONSTRAINT [DF_ST_ISSUE_OLD]", StringComparison.OrdinalIgnoreCase));
+        var dropColumn = texts.FindIndex(t => t.Contains("DROP COLUMN [OLD_FLAG]", StringComparison.OrdinalIgnoreCase));
+        Assert.True(dropConstraint >= 0, "the default bound to the column is dropped: " + string.Join(" | ", texts));
+        Assert.True(dropColumn >= 0, "the column is dropped: " + string.Join(" | ", texts));
+        Assert.True(dropConstraint < dropColumn,
+            "the constraint has to go before the column: " + string.Join(" | ", texts));
+    }
+
+    [Fact]
+    public void EveryPathUsesTheSamePhaseOrder()
+    {
+        // whatever route built the script (compare or sync), the phase order is the same function
+        var tgtTable = new SchemaObject { Kind = ObjectKind.Table, Schema = "dbo", Name = "T" };
+        tgtTable.Facets["column:A"] = "00001|int NOT NULL"; tgtTable.FacetGroups["column:A"] = "Columns";
+        tgtTable.Facets["default:DF_A"] = "DEFAULT ((0)) FOR [A]"; tgtTable.FacetGroups["default:DF_A"] = "Defaults";
+        var tgt = new DatabaseSnapshot { Server = "S", Database = "D" }; tgt.Objects[tgtTable.Key] = tgtTable;
+        var srcTable = new SchemaObject { Kind = ObjectKind.Table, Schema = "dbo", Name = "T" };
+        srcTable.Facets["column:B"] = "00001|int NOT NULL"; srcTable.FacetGroups["column:B"] = "Columns";
+        var src = new DatabaseSnapshot { Server = "S", Database = "D" }; src.Objects[srcTable.Key] = srcTable;
+
+        var script = ScriptGenerator.Generate(SchemaComparer.Compare(src, tgt), new ScriptOptions { IncludeDestructive = true });
+        var phases = script.Statements.Select(ScriptGenerator.Phase).ToList();
+        Assert.Equal(phases.OrderBy(x => x).ToList(), phases);
+    }
 }

@@ -146,14 +146,24 @@ public static class ScriptGenerator
     public static int Phase(ScriptStatement s)
     {
         if (s.Group == "Permissions") return 90;
-        if (s.Group == "Drop")
-            return s.Kind switch
-            {
-                "PROCEDURE" or "FUNCTION" or "TRIGGER" or "VIEW" => 10,
-                "INDEX" or "PRIMARY KEY" or "UNIQUE" or "FOREIGN KEY" or "CHECK" or "DEFAULT" => 12,
-                "TABLE" or "COLUMN" => 14,
-                _ => 16
-            };
+
+        // What matters is the operation, not the group name: a DROP CONSTRAINT lives in the same
+        // group as the ALTER TABLE that adds a column, and running the column drop first left the
+        // constraint bound to a column that no longer existed ("The object 'DF_...' is dependent on
+        // column '...'"). So the phase is read from the statement itself.
+        var text = s.Text.TrimStart();
+        var isDrop = text.StartsWith("DROP", StringComparison.OrdinalIgnoreCase)
+                     || text.Contains("DROP CONSTRAINT", StringComparison.OrdinalIgnoreCase)
+                     || text.Contains("DROP INDEX", StringComparison.OrdinalIgnoreCase)
+                     || text.Contains("DROP COLUMN", StringComparison.OrdinalIgnoreCase);
+        if (isDrop)
+        {
+            if (s.Kind is "PROCEDURE" or "VIEW" or "FUNCTION" or "TRIGGER" or "SYNONYM") return 10;
+            if (s.Kind is "COLUMN") return 14;   // after every constraint and index bound to it
+            if (s.Kind is "TABLE") return 16;    // a dropped table takes its own dependents with it
+            return 12;                            // constraints and indexes over a column
+        }
+
         return s.Kind switch
         {
             "TABLE" or "COLUMN" or "SEQUENCE" or "SYNONYM" => 20,
