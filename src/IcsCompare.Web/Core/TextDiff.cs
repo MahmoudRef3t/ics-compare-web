@@ -19,19 +19,19 @@ public static class TextDiff
 {
     private const int MaxLinesForFullDiff = 6000;
 
-    public static List<DiffLine> Compute(string? source, string? target)
+    public static List<DiffLine> Compute(string? source, string? target, bool collapse = true)
     {
         var a = Split(source);
         var b = Split(target);
         if (a.Length > MaxLinesForFullDiff || b.Length > MaxLinesForFullDiff)
             return Fallback(a, b);
-        return Lcs(a, b);
+        return Lcs(a, b, collapse);
     }
 
     private static string[] Split(string? s) =>
         string.IsNullOrEmpty(s) ? Array.Empty<string>() : s.Replace("\r\n", "\n").Split('\n');
 
-    private static List<DiffLine> Lcs(string[] a, string[] b)
+    private static List<DiffLine> Lcs(string[] a, string[] b, bool collapse = true)
     {
         int n = a.Length, m = b.Length;
         var lcs = new int[n + 1, m + 1];
@@ -63,7 +63,7 @@ public static class TextDiff
         while (y < m) { rows.Add(new DiffLine { TargetLine = y + 1, TargetText = b[y], Status = LineStatus.Added }); y++; }
 
         PairAdjacent(rows);
-        return Collapse(rows);
+        return collapse ? Collapse(rows) : rows;
     }
 
     /// A removed line immediately followed by an added line is shown as one changed row with word-level marks.
@@ -76,6 +76,7 @@ public static class TextDiff
             while (j < rows.Count && rows[j].Status == LineStatus.Added)
             {
                 if (string.Equals(rows[i].SourceText, rows[j].TargetText, StringComparison.Ordinal)) break;
+                if (Similarity(rows[i].SourceText ?? "", rows[j].TargetText ?? "") < 0.4) { j++; continue; }
                 var (sh, th) = WordDiff.Highlight(rows[i].SourceText ?? "", rows[j].TargetText ?? "");
                 rows[i] = new DiffLine
                 {
@@ -87,6 +88,17 @@ public static class TextDiff
                 break;
             }
         }
+    }
+
+    /// Fraction of tokens the two lines share, used to decide whether they are the same line edited.
+    private static double Similarity(string a, string b)
+    {
+        var ta = a.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        var tb = b.Split(' ', StringSplitOptions.RemoveEmptyEntries);
+        if (ta.Length == 0 || tb.Length == 0) return 0;
+        var set = new HashSet<string>(tb);
+        int common = ta.Count(set.Contains);
+        return (double)common / Math.Max(ta.Length, tb.Length);
     }
 
     private static List<DiffLine> Collapse(List<DiffLine> rows)

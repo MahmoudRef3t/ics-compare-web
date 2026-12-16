@@ -2,6 +2,7 @@ var builder = WebApplication.CreateBuilder(args);
 
 // Add services to the container.
 builder.Services.AddControllersWithViews();
+builder.Services.AddSingleton<IcsCompare.Web.Services.ComparisonJobs>();
 
 var app = builder.Build();
 
@@ -13,7 +14,7 @@ if (!app.Environment.IsDevelopment())
     app.UseHsts();
 }
 
-app.UseHttpsRedirection();
+if (app.Configuration.GetValue<bool>("UseHttps")) app.UseHttpsRedirection();
 app.UseStaticFiles();
 
 app.UseRouting();
@@ -22,6 +23,6 @@ app.UseAuthorization();
 
 app.MapControllerRoute(
     name: "default",
-    pattern: "{controller=Home}/{action=Index}/{id?}");
+    pattern: "{controller=Compare}/{action=Index}/{id?}");
 
 app.Run();

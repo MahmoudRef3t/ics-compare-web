@@ -110,8 +110,8 @@ public static class SchemaComparer
             s.Facets.TryGetValue(fk, out var sv);
             t.Facets.TryGetValue(fk, out var tv);
             FacetStatus st;
-            if (sv == null) st = FacetStatus.Added;
-            else if (tv == null) st = FacetStatus.Removed;
+            if (sv == null) st = FacetStatus.Removed;   // exists only in the target
+            else if (tv == null) st = FacetStatus.Added; // exists only in the source
             else if (!string.Equals(sv, tv, StringComparison.Ordinal)) st = FacetStatus.Changed;
             else continue;
             different = true;

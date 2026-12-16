@@ -14,7 +14,7 @@ public sealed class ReadOptions
     public bool IgnoreFormatting { get; set; } = true;
 }
 
-public sealed record ReadProgress(string Side, string Phase, int Read, int Total, int Failed, ObjectKind? Kind);
+public sealed record ReadProgress(string Side, string Phase, int Read, int Total, int Failed, ObjectKind? Kind, IReadOnlyDictionary<ObjectKind, int> ByKind);
 
 /// <summary>
 /// Reads a database schema in three phases: exact counts, then definitions in batches,
@@ -76,11 +76,12 @@ WHERE o.is_ms_shipped = 0
         var totals = objects.GroupBy(o => o.Kind).ToDictionary(g => g.Key, g => g.Count());
         snapshot.Stats.CountPhaseMs = countWatch.ElapsedMilliseconds;
         var total = objects.Count;
-        progress?.Report(new ReadProgress(side, "counts", 0, total, 0, null));
+        var byKind = new System.Collections.Concurrent.ConcurrentDictionary<ObjectKind, int>();
+        progress?.Report(new ReadProgress(side, "counts", 0, total, 0, null, new Dictionary<ObjectKind, int>()));
 
         // ---- phase 2: definitions in batches -------------------------------------------------
         var readWatch = Stopwatch.StartNew();
-        int read = 0, failed = 0;
+        int read = 0;
         var code = objects.Where(o => o.Kind is ObjectKind.Procedure or ObjectKind.View or ObjectKind.Function or ObjectKind.Trigger).ToList();
         var batches = Chunk(code, Math.Max(1, _options.BatchSize)).ToList();
         snapshot.Stats.Batches = batches.Count;
@@ -115,7 +116,10 @@ WHERE o.is_ms_shipped = 0
             {
                 var done = Interlocked.Add(ref read, batch.Count);
                 var bad = snapshot.Objects.Values.Count(o => o.Error != null);
-                progress?.Report(new ReadProgress(side, "definitions", done, total, bad, batch[0].Kind));
+                foreach (var group in batch.GroupBy(b => b.Kind))
+                    byKind.AddOrUpdate(group.Key, group.Count(), (_, v) => v + group.Count());
+                progress?.Report(new ReadProgress(side, "definitions", done, total, bad, batch[0].Kind,
+                    new Dictionary<ObjectKind, int>(byKind)));
                 gate.Release();
             }
         }).ToArray();
@@ -139,7 +143,8 @@ WHERE o.is_ms_shipped = 0
         snapshot.Stats.ObjectsRead = snapshot.Objects.Values.Count(o => o.Error == null);
         snapshot.Stats.ObjectsFailed = snapshot.Objects.Values.Count(o => o.Error != null);
         snapshot.CompletedUtc = DateTime.UtcNow;
-        progress?.Report(new ReadProgress(side, "done", snapshot.Objects.Count, snapshot.Objects.Count, snapshot.Stats.ObjectsFailed, null));
+        var finalKinds = snapshot.Objects.Values.GroupBy(o => o.Kind).ToDictionary(g => g.Key, g => g.Count());
+        progress?.Report(new ReadProgress(side, "done", snapshot.Objects.Count, snapshot.Objects.Count, snapshot.Stats.ObjectsFailed, null, finalKinds));
         return snapshot;
     }
 
@@ -317,7 +322,7 @@ WHERE cc.parent_object_id IN ({inList})", conn))
             }
         }
 
-        progress?.Report(new ReadProgress(side, "tables", tables.Count, snapshot.Objects.Count, 0, ObjectKind.Table));
+        progress?.Report(new ReadProgress(side, "tables", tables.Count, snapshot.Objects.Count, 0, ObjectKind.Table, new Dictionary<ObjectKind, int>()));
     }
 
     private static async Task ReadSequencesAsync(SqlConnection conn, DatabaseSnapshot snapshot,

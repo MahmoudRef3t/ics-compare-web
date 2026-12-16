@@ -152,6 +152,11 @@ public static class ScriptGenerator
             switch (prefix)
             {
                 case "column":
+                    if (f.Status == FacetStatus.Added && f.SourceText == null)
+                    {
+                        script.Warnings.Add(d.DisplayName + ": facet " + f.Name + " is Added with no source text");
+                        break;
+                    }
                     if (f.Status == FacetStatus.Added)
                         Add(script, new ScriptStatement
                         {
@@ -173,13 +178,15 @@ public static class ScriptGenerator
                                 ": identity column changed, which ALTER COLUMN cannot do; review by hand");
                             continue;
                         }
-                        var narrowing = IsNarrowing(StripOrder(f.TargetText!), StripOrder(f.SourceText!));
+                        var narrowing = IsNarrowing(StripOrder(f.TargetText!), StripOrder(f.SourceText!))
+                            || (!StripOrder(f.TargetText!).Contains("NOT NULL", StringComparison.OrdinalIgnoreCase)
+                                && StripOrder(f.SourceText!).Contains("NOT NULL", StringComparison.OrdinalIgnoreCase));
                         Add(script, new ScriptStatement
                         {
                             Group = "Alter", ObjectName = d.DisplayName, Kind = "COLUMN",
                             Text = $"ALTER TABLE {table} ALTER COLUMN {col} {StripOrder(f.SourceText!)};\nGO",
                             Destructive = narrowing,
-                            Note = narrowing ? "narrower type: data may be truncated or the statement may fail" : null
+                            Note = narrowing ? "narrower type or NULL to NOT NULL: existing data may block this or be truncated" : null
                         }, options);
                     }
                     break;
@@ -315,8 +322,9 @@ public static class ScriptGenerator
 
     private static bool Contains(string? s, string v) => s != null && s.Contains(v, StringComparison.OrdinalIgnoreCase);
 
-    private static string StripOrder(string facetText)
+    private static string StripOrder(string? facetText)
     {
+        if (facetText == null) return "";
         int i = facetText.IndexOf('|');
         return i < 0 ? facetText : facetText[(i + 1)..];
     }
