@@ -325,3 +325,12 @@ button:disabled,.btn:disabled,[aria-disabled="true"]{cursor:not-allowed}
 .conns.compact .conn.open .conn-head .conn-state:first-of-type{display:inline}
 .passrow{display:flex;align-items:center;gap:10px;flex-wrap:wrap}
 .fromstore{font-size:11.5px;color:var(--ok);background:color-mix(in srgb,var(--ok) 12%,transparent);border-radius:999px;padding:2px 9px;font-weight:600}
+
+/* the database name is never truncated: server above, database below, in the chip itself */
+.cdb{display:inline-flex;flex-direction:column;align-items:flex-start;line-height:1.2;padding:4px 12px;max-width:none;overflow:visible;white-space:nowrap}
+.cdb span{font-size:10.5px;color:var(--muted);letter-spacing:.02em}
+.cdb b{font-size:12.5px;font-weight:650}
+.conns.compact .cdb{display:inline-flex;flex-direction:column;align-items:flex-start;gap:1px}
+.conns.compact .conn-head .conn-state{white-space:nowrap}
+.conns.compact .conn{overflow:visible}
+.sync-result .rrows{max-height:330px;overflow:auto;margin:2px 0 6px}

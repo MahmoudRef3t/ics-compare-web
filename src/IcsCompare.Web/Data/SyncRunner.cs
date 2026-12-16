@@ -40,8 +40,18 @@ public static class SyncRunner
         return sb.ToString();
     }
 
-    public static string RollbackDirectory(string contentRoot)
-        => Path.Combine(contentRoot, "App_Data", "rollback");
+    /// <summary>
+    /// Where the pre-run script and its log go. Deliberately outside the app and repository tree:
+    /// the files carry the target server and database names and must never be committed.
+    /// </summary>
+    public static string RollbackDirectory()
+    {
+        var configured = Environment.GetEnvironmentVariable("ICSCMPARE_ROLLBACK_DIR");
+        if (!string.IsNullOrWhiteSpace(configured)) return configured!;
+        var root = Environment.GetFolderPath(Environment.SpecialFolder.LocalApplicationData);
+        if (string.IsNullOrWhiteSpace(root)) root = Path.Combine(Path.GetTempPath(), "ics-compare");
+        return Path.Combine(root, "IcsCompare", "rollback");
+    }
 
     public static async Task<SyncRunResult> ExecuteAsync(
         ConnectionRequest target,

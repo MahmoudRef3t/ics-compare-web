@@ -1,3 +1,6 @@
+# Runtime state: Data Protection keys, saved credentials, generated sync scripts
+App_Data/
+
 # Build output
 [Bb]in/
 [Oo]bj/

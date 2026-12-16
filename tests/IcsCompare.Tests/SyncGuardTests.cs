@@ -47,4 +47,29 @@ public class SyncGuardTests
     {
         Assert.Throws<InvalidOperationException>(() => SchemaStatementGuard.AssertGenerated("   ", new[] { "   " }));
     }
+
+    [Fact]
+    public void RollbackFilesLiveOutsideTheRepository()
+    {
+        var dir = SyncRunner.RollbackDirectory();
+        Assert.True(Path.IsPathRooted(dir));
+        var repo = Path.GetFullPath(Path.Combine(AppContext.BaseDirectory, "..", "..", "..", "..", ".."));
+        Assert.False(Path.GetFullPath(dir).StartsWith(repo, StringComparison.Ordinal), dir + " is inside " + repo);
+        Assert.DoesNotContain("App_Data", dir, StringComparison.OrdinalIgnoreCase);
+    }
+
+    [Fact]
+    public void RollbackDirectoryHonoursTheOverride()
+    {
+        var previous = Environment.GetEnvironmentVariable("ICSCMPARE_ROLLBACK_DIR");
+        try
+        {
+            Environment.SetEnvironmentVariable("ICSCMPARE_ROLLBACK_DIR", "/var/tmp/chosen-rollback");
+            Assert.Equal("/var/tmp/chosen-rollback", SyncRunner.RollbackDirectory());
+        }
+        finally
+        {
+            Environment.SetEnvironmentVariable("ICSCMPARE_ROLLBACK_DIR", previous);
+        }
+    }
 }

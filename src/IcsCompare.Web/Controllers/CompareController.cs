@@ -127,9 +127,12 @@ public sealed class CompareController : Controller
     }
 
     [HttpPost("api/demo")]
-    public IActionResult Demo(bool freeze = false)
+    public IActionResult Demo(bool freeze = false, bool seed = false)
     {
         if (Environment.GetEnvironmentVariable("ICSCMPARE_DEMO") != "1") return NotFound();
+        // demo only: put a credential in the real store so the "saved password" state can be shown
+        if (seed)
+            _credentials.Save(new StoredConnection { Server = @"SRV-ERP01\MAIN", Auth = "sql", UserName = "sa", Password = "demo-only-not-a-real-password" });
         var (source, target) = DemoData.Build();
         var job = _jobs.Create(source.Server + " / " + source.Database, target.Server + " / " + target.Database);
         job.IsDemo = true;
@@ -292,7 +295,7 @@ public sealed class CompareController : Controller
     }
 
     // ---- sync stage -------------------------------------------------------------------------
-    public sealed record SyncExecuteRequest(ConnectionRequest? Target, int[]? Indices);
+    public sealed record SyncExecuteRequest(ConnectionRequest? Target, int[]? Indices, bool SimulateFailure = false);
 
     private (List<ScriptStatement> Ordered, SyncScript Script)? SyncFor(CompareJob? job)
     {
@@ -349,7 +352,7 @@ public sealed class CompareController : Controller
             return Json(new { ok = false, error = "That statement is not part of this comparison." });
 
         var chosen = indices.Select(i => (Index: i, Statement: ordered[i])).ToList();
-        var directory = SyncRunner.RollbackDirectory(_env.ContentRootPath);
+        var directory = SyncRunner.RollbackDirectory();
 
         if (job!.IsDemo)
         {
@@ -369,19 +372,45 @@ public sealed class CompareController : Controller
                 return Json(new { ok = false, error = "The script could not be written to disk, so nothing was executed: " + ex.Message });
             }
             var rnd = new Random(7);
-            var outs = chosen.Select(c => new SyncStatementOutcome(
-                c.Index, c.Statement.Kind, c.Statement.ObjectName, true, false, rnd.Next(6, 90), null, null)).ToList();
+            var failAt = request.SimulateFailure && chosen.Count > 2 ? chosen[2].Index : -1;
+            var outs = new List<SyncStatementOutcome>();
+            foreach (var c in chosen)
+            {
+                if (failAt >= 0 && c.Index > failAt) { outs.Add(new SyncStatementOutcome(c.Index, c.Statement.Kind, c.Statement.ObjectName, false, true, 0, null, null)); continue; }
+                if (c.Index == failAt)
+                {
+                    outs.Add(new SyncStatementOutcome(c.Index, c.Statement.Kind, c.Statement.ObjectName, false, false, 41,
+                        "Simulated failure for the sample run: the server refused this statement. Nothing was written.", 6));
+                    continue;
+                }
+                outs.Add(new SyncStatementOutcome(c.Index, c.Statement.Kind, c.Statement.ObjectName, true, false, rnd.Next(6, 90), null, null));
+            }
+            var log = new System.Text.StringBuilder();
+            log.AppendLine("-- Schema Compare execution log (SAMPLE RUN, nothing was executed)");
+            log.AppendLine("-- written: " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
+            log.AppendLine("-- target: " + job.TargetLabel);
+            log.AppendLine("-- rollback script: " + path);
+            log.AppendLine();
+            log.AppendLine("== script");
+            log.AppendLine(text);
+            log.AppendLine("== result");
+            foreach (var o in outs)
+                log.AppendLine($"{(o.Skipped ? "skipped" : o.Ok ? "ok" : "failed"),-8} {o.Kind,-9} {o.ObjectName,-40} {o.ElapsedMs} ms" +
+                    (o.Error == null ? "" : "  " + o.Error));
+            var logPath = Path.Combine(directory, $"sync-{stamp}-log.txt");
+            try { await System.IO.File.WriteAllTextAsync(logPath, log.ToString()); }
+            catch { logPath = null!; }
             return Json(new
             {
-                ok = true,
+                ok = failAt < 0,
                 simulated = true,
                 rollbackFile = path,
-                logFile = (string?)null,
+                logFile = logPath,
                 elapsedMs = outs.Sum(o => o.ElapsedMs),
-                failedIndex = -1,
+                failedIndex = failAt,
                 statements = outs,
-                error = (string?)null,
-                lineNumber = (int?)null,
+                error = failAt < 0 ? (string?)null : "Simulated failure for the sample run: the server refused this statement. Nothing was written.",
+                lineNumber = (int?)(failAt < 0 ? null : 6),
                 serverMessage = (string?)null
             });
         }

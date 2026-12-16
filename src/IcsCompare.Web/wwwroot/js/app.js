@@ -186,7 +186,9 @@
     const s = sides[k];
     el.textContent = s.db ? s.server + ' / ' + s.db : 'No database selected';
     const cdb = $('cdb' + cap(k));
-    if (cdb) cdb.textContent = s.db ? s.server + ' / ' + s.db : 'no database yet';
+    if (cdb) cdb.innerHTML = s.db
+      ? '<span>' + esc(s.server) + '</span><b>' + esc(s.db) + '</b>'
+      : '<b>no database yet</b>';
     el.classList.toggle('has', !!s.db);
     updateCompareState();
   }
@@ -527,11 +529,20 @@
     try {
       const r = await fetch('api/sync/' + state.jobId + '/execute', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({ indices, target: readSide('tgt') })
+        body: JSON.stringify({ indices, target: readSide('tgt'), simulateFailure: new URLSearchParams(location.search).get('faildemo') === '1' })
       });
       const j = await r.json();
       renderSyncResult(j);
-      if (j.ok && !j.simulated && sides.src.db && sides.tgt.db) $('compareBtn').click();
+      if (j.ok) {
+        // a successful run is followed by a fresh compare, so the counts above are never stale
+        let how = 'the same databases were compared again';
+        if (!j.simulated && sides.src.db && sides.tgt.db) { $('compareBtn').click(); how = 'a new compare of the two databases started'; }
+        else if (state.jobId) { await loadSummary(); how = 'the sample snapshot was read again'; }
+        const note = document.createElement('div');
+        note.className = 'paths';
+        note.innerHTML = '<span class="good">Comparison refreshed</span> &mdash; ' + how + ' after the run.';
+        $('syncResult').appendChild(note);
+      }
     } catch (e) {
       $('syncResult').innerHTML = '<div class="rh"><span class="bad">The run could not start</span></div><div class="paths">' + esc(String(e)) + '</div>';
     } finally {
@@ -556,9 +567,10 @@
     const rows = (j.statements || []).map((s) =>
       '<div class="rrow"><span class="' + (s.skipped ? 'sk' : s.ok ? 'ok' : 'ko') + '">' + (s.skipped ? '&ndash;' : s.ok ? '&#10003;' : '&#10005;') + '</span>' +
       '<span>' + esc(s.kind) + ' ' + esc(s.objectName) + '</span><span class="ms">' + (s.elapsedMs || 0) + ' ms</span></div>').join('');
+    const rowsWrap = '<div class="rrows">' + rows + '</div>';
     const paths = '<div class="paths">rollback script: ' + esc(j.rollbackFile || 'not written') +
       (j.logFile ? '<br>execution log: ' + esc(j.logFile) : '') + '</div>';
-    el.innerHTML = head + err + rows + paths;
+    el.innerHTML = head + err + rowsWrap + paths;
   }
 
   async function startDemo(kind) {
