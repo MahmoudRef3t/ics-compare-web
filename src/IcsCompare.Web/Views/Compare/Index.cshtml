@@ -8,19 +8,7 @@
         <span class="sub">Databases</span>
         <span class="preview hide" id="sampleTag">SAMPLE DATA</span>
         <span class="grow"></span>
-        <button type="button" class="sidecard src" id="chipSource" aria-expanded="false" aria-haspopup="true" title="Source database">
-            <span class="clbl">Source</span>
-            <span class="chip-in" id="chipInSource"></span>
-            <svg class="cv" viewBox="0 0 10 6" width="9" height="6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1 1l4 4 4-4" /></svg>
-        </button>
-        <button type="button" class="swap" id="swapBtn" title="Swap source and target">
-            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7 8h10l-3-3" /><path d="M17 16H7l3 3" /></svg>
-        </button>
-        <button type="button" class="sidecard tgt" id="chipTarget" aria-expanded="false" aria-haspopup="true" title="Target database">
-            <span class="clbl">Target</span>
-            <span class="chip-in" id="chipInTarget"></span>
-            <svg class="cv" viewBox="0 0 10 6" width="9" height="6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1 1l4 4 4-4" /></svg>
-        </button>
+        <span class="crumb" id="crumb"></span>
         <button type="button" class="primary cmp" id="cmpBtn" disabled>
             <span class="vsl" id="cmpLabel">Compare</span>
             <span class="vsn" id="ar-n">&mdash;</span>
@@ -38,25 +26,48 @@
             </div>
         </div>
     </header>
+    <div class="dbrow">
+        <div class="dbcards">
+        <button type="button" class="sidecard src" id="chipSource" aria-expanded="false" aria-haspopup="true" title="Source database">
+            <span class="clbl">Source</span>
+            <span class="chip-in" id="chipInSource"></span>
+            <svg class="cv" viewBox="0 0 10 6" width="9" height="6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1 1l4 4 4-4" /></svg>
+        </button>
+        <button type="button" class="swap" id="swapBtn" title="Swap source and target">
+            <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7 8h10l-3-3" /><path d="M17 16H7l3 3" /></svg>
+        </button>
+        <button type="button" class="sidecard tgt" id="chipTarget" aria-expanded="false" aria-haspopup="true" title="Target database">
+            <span class="clbl">Target</span>
+            <span class="chip-in" id="chipInTarget"></span>
+            <svg class="cv" viewBox="0 0 10 6" width="9" height="6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1 1l4 4 4-4" /></svg>
+        </button>
+        </div>
+    </div>
 
     <div class="one" id="one">
         <section class="hero">
             <div class="hmain">
                 <div class="hnum"><span id="sDiff">&mdash;</span><span class="hu">Changed objects</span></div>
+                <div class="hsplit" id="heroSplit">
+                    <span class="hs"><b id="hDiff">&mdash;</b><span>Different</span></span>
+                    <span class="hs"><b id="hSrc">&mdash;</b><span>Only in source</span></span>
+                    <span class="hs"><b id="hTgt">&mdash;</b><span>Only in target</span></span>
+                    <span class="hs hide" id="hFailWrap"><b id="hFail">&mdash;</b><span>Could not be read</span></span>
+                </div>
+                <!-- formatting only is its own line, never inside the changed number -->
+                <div class="hfmt" id="hFmtWrap" title="The same code in a different layout. Not a change, no statement, and not part of the changed count.">
+                    <b id="hFmt">&mdash;</b> formatting only <span class="bar">|</span> <span class="nc">NOT COUNTED</span>
+                </div>
                 <div class="hsub" id="sObjSub">Pick a database on each side, then press Compare.</div>
                 <div class="hchg" id="sDiffChg"></div>
                 <div class="strip" id="strip"></div>
             </div>
-            <div class="hsplit" id="heroSplit">
-                <span class="hs"><b id="hDiff">&mdash;</b><span>Different</span></span>
-                <span class="hs"><b id="hSrc">&mdash;</b><span>Only in source</span></span>
-                <span class="hs"><b id="hTgt">&mdash;</b><span>Only in target</span></span>
-                <span class="hs hide" id="hFailWrap"><b id="hFail">&mdash;</b><span>Could not be read</span></span>
+            <div class="oread">
+                <div class="olbl">Objects read</div>
+                <div class="oval" id="oreadTotal">&mdash;</div>
+                <div class="chips chipsband" id="kinds"></div>
             </div>
         </section>
-
-        <!-- the type filter: every kind with its own count, one row across the page, never folded away -->
-        <div class="chips chipsband" id="kinds"></div>
 
         <div class="work">
             <section class="band listband">
@@ -70,6 +81,7 @@
                         <option value="onlysource">missing</option>
                         <option value="onlytarget">extra</option>
                         <option value="failed">failed</option>
+                        <option value="formatting">formatting only</option>
                     </select>
                     <input class="mini-search" id="search" placeholder="Search" autocomplete="off" spellcheck="false" />
                 </div>

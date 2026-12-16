@@ -142,7 +142,9 @@ body{
 .work{flex:1 1 auto;min-height:0;display:grid;align-items:stretch;grid-template-columns:minmax(320px,33%) minmax(0,1fr);
   grid-template-rows:minmax(0,1fr);gap:10px}
 @media (max-width:1080px){
-  .work{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(230px,52%) minmax(0,1fr)}
+  /* the list and the panes share the width at every size a laptop can be; stacking them was eating
+     the panes on a 660px-high window */
+  .work{grid-template-columns:minmax(230px,36%) minmax(0,1fr);grid-template-rows:minmax(0,1fr)}
   #statusLast{display:none}
   .foot{height:auto;min-height:52px;padding:6px 12px;flex-wrap:wrap}
   /* one line, shortened with an ellipsis: a wrapped second line used to fall out of the window */
@@ -284,10 +286,15 @@ body{
 .pane .code{flex:1 1 auto;min-height:0;overflow:auto;padding:6px 0;background:rgba(255,255,255,.35)}
 [data-theme="dark"] .pane .code{background:rgba(8,12,22,.35)}
 .pane .code .cl{display:grid;grid-template-columns:44px minmax(0,1fr);gap:0;font-family:var(--mono);
-  font-size:11.5px;line-height:18px}
+  font-size:11.5px;line-height:18px;width:max-content;min-width:100%}
 .pane .code .cl .ln{text-align:right;padding-right:10px;color:rgba(100,116,139,.75);font-size:10px;
   user-select:none;font-variant-numeric:tabular-nums}
-.pane .code .cl .tx{white-space:pre-wrap;overflow-wrap:anywhere;color:var(--g4-ink)}
+.pane .code .cl .tx{white-space:pre;color:var(--g4-ink)}
+/* the code surface scrolls inside its own box: a long line never reaches the pane edge */
+.pane .code{scrollbar-width:thin}
+.pane .code::-webkit-scrollbar{width:6px;height:6px}
+.pane .code::-webkit-scrollbar-thumb{background:rgba(120,132,150,.45);border-radius:6px}
+.pane .code::-webkit-scrollbar-track{background:transparent}
 @media (max-width:1080px){ .pane .code .cl{font-size:11px;line-height:17px;grid-template-columns:38px minmax(0,1fr)} }
 
 /* ---- bottom bar -------------------------------------------------------------------- */
@@ -380,19 +387,21 @@ body{
    The header as the reference has it: a source card and a target card, each carrying the
    database name and the connection line under it, with the swap between them.
    ===================================================================================== */
+.top .dbcards{display:flex;align-items:center;gap:8px;flex:1 1 520px;min-width:0}
 .top .sidecard{
-  display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:1px;
-  height:46px;padding:5px 26px 5px 12px;border-radius:11px;border:1px solid var(--g4-rim);
-  background:var(--g4-glass);box-shadow:var(--g4-shadow);position:relative;min-width:0;flex:1 1 220px;
-  max-width:400px;text-align:left;
+  display:flex;flex-direction:column;align-items:flex-start;justify-content:center;gap:2px;
+  height:auto;min-height:66px;padding:7px 26px 8px 13px;border-radius:11px;border:1px solid var(--g4-rim);
+  background:var(--g4-glass);box-shadow:var(--g4-shadow);position:relative;min-width:0;flex:1 1 240px;
+  max-width:420px;text-align:left;flex:1 1 0;
   backdrop-filter:blur(16px) saturate(1.4);-webkit-backdrop-filter:blur(16px) saturate(1.4);
 }
 .top .sidecard:hover{background:var(--g4-glass-2)}
 .top .sidecard .clbl{font-size:8.5px;font-weight:750;letter-spacing:.11em;text-transform:uppercase;color:var(--g4-ink-3)}
 .top .sidecard .chip-in{display:flex;flex-direction:column;align-items:flex-start;gap:0;min-width:0;width:100%}
-.top .sidecard .cnm{font-size:12.5px;font-weight:700;color:var(--g4-ink);max-width:100%;
+.top .sidecard .cnm{font-size:14px;font-weight:700;color:var(--g4-ink);max-width:100%;line-height:1.25;overflow-wrap:anywhere;
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.top .sidecard .ccx{font-size:9.5px;color:var(--g4-ink-3);max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.top .sidecard .ccx{font-size:10.5px;line-height:1.35;color:var(--g4-ink-3);max-width:100%;overflow-wrap:anywhere}
+.top .sidecard .cvr{font-size:10.5px;line-height:1.35;color:var(--g4-ink-3);max-width:100%;overflow-wrap:anywhere}
 .top .sidecard .ccx .bad{color:#b42318;font-weight:600}
 [data-theme="dark"] .top .sidecard .ccx .bad{color:#fda29b}
 .top .sidecard .cv{position:absolute;right:10px;top:50%;transform:translateY(-50%);opacity:.45}
@@ -448,9 +457,13 @@ body{
 .foot .fl2{font-size:10px;color:var(--g4-ink-3);white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:none;min-width:0}
 
 @media (max-width:1080px){
-  .top .sidecard{height:42px;max-width:none;flex:1 1 150px;padding:4px 22px 4px 10px}
-  .top .sidecard .cnm{font-size:11.5px}
-  .top .sidecard .ccx{font-size:9px}
+  /* too narrow for two cards beside each other with their details: the pair takes a row of its own
+     rather than squeeze, and the actions stay on the brand row above */
+  .top{flex-wrap:wrap;row-gap:6px;height:auto;padding-bottom:6px}
+  .top .dbcards{flex:1 1 100%;order:5}
+  .top .sidecard{max-width:none;flex:1 1 0;padding:6px 22px 6px 11px;min-height:62px}
+  .top .sidecard .cnm{font-size:13px}
+  .top .sidecard .ccx,.top .sidecard .cvr{font-size:10px}
   .foot .fl2{max-width:none}
   .objbar .ometa{display:none}
 }
@@ -485,7 +498,7 @@ body{
 /* the list header keeps its shape whatever the counts and the search text */
 .listband .lh{flex-wrap:nowrap}
 .listband .lh .mini-search{flex:1 1 90px;min-width:80px}
-@media (max-width:1080px){ .work{grid-template-rows:minmax(230px,56%) minmax(0,1fr)} }
+@media (max-width:700px){ .work{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(200px,50%) minmax(0,1fr)} }
 
 /* the search box gets the room the panel has left, not the last 90 pixels */
 .listband .lh .mini-search{flex:1 1 44%;min-width:110px}
@@ -510,7 +523,7 @@ body{
 .chipsband{display:flex;flex-wrap:nowrap;align-items:center;gap:6px;height:auto;min-height:38px;
   padding:7px 12px;margin:0;border-radius:14px;border:1px solid var(--g4-rim);background:var(--g4-glass);
   backdrop-filter:blur(20px) saturate(1.5);-webkit-backdrop-filter:blur(20px) saturate(1.5);
-  box-shadow:var(--g4-shadow);position:relative;overflow-x:auto;overflow-y:hidden;flex:0 0 auto}
+  box-shadow:var(--g4-shadow);position:relative;overflow:visible;flex:0 0 auto;flex-wrap:wrap;row-gap:5px}
 .chipsband .kchip{height:24px;padding:0 9px;font-size:11px;gap:5px;white-space:nowrap}
 .chipsband .kchip b{font-size:11px}
 /* before there is anything to filter, the band is not drawn at all */
@@ -521,3 +534,26 @@ body{
 [data-theme="dark"] .execbar .note.warn{color:#fbbf24}
 .execbar .note.opt{display:block;margin-top:4px}
 .execbar .note.opt label{display:inline-flex;align-items:center;gap:6px;margin-right:8px;font-weight:650}
+
+/* The list header at a narrow window: the title and the count keep the first row, the search and
+   the filter get their own row under it. Nothing is clipped and nothing shares a line box. */
+@media (max-width:1200px){
+  .listband .lh{display:grid;grid-template-columns:minmax(0,1fr) auto;grid-template-areas:"t n" "s f";
+    align-items:center;gap:6px 8px}
+  .listband .lh .t{grid-area:t}
+  .listband .lh .grow{display:none}
+  .listband .lh .n{grid-area:n;justify-self:end}
+  .listband .lh .mini-search{grid-area:s;justify-self:stretch;width:auto;min-width:0}
+  .listband .lh #filterStatus{grid-area:f;justify-self:end;flex:0 0 auto}
+}
+
+/* Formatting only: the same code in a different layout. Its own muted colour, so it never reads as
+   a change, and its own count, which is never added to the changed total. */
+.listband .r.st-fmt .ch{color:#64748b}
+[data-theme="dark"] .listband .r.st-fmt .ch{color:#94a3b8}
+.listband .grp .gd.fmt{background:#cbd5e1}
+.cl.dfm{background:#fafbfd;box-shadow:inset 3px 0 0 #cbd5e1}
+[data-theme="dark"] .cl.dfm{background:rgba(255,255,255,.03);box-shadow:inset 3px 0 0 #475569}
+.pane .mmap.fmt i{background:#94a3b8}
+.hsplit .hs.fmt b{color:#64748b}
+[data-theme="dark"] .hsplit .hs.fmt b{color:#94a3b8}

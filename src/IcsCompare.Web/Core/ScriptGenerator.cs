@@ -40,8 +40,11 @@ public static class ScriptGenerator
     public static SyncScript Generate(ComparisonResult result, ScriptOptions options)
     {
         var script = new SyncScript();
+        // only what really differs brings a statement: an object that differs in layout alone is
+        // the same object, so it produces nothing to run
         var diffs = result.Objects
-            .Where(d => d.Status != DiffStatus.Same)
+            .Where(d => d.Status is DiffStatus.Different or DiffStatus.OnlyInSource
+                        or DiffStatus.OnlyInTarget or DiffStatus.Failed)
             .Where(d => options.OnlyKeys == null || options.OnlyKeys.Contains(d.Key))
             .OrderBy(d => SchemaComparer.KindOrder(d.Kind))
             .ThenBy(d => d.Schema, StringComparer.OrdinalIgnoreCase)

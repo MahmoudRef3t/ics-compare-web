@@ -86,6 +86,7 @@ public static class SchemaComparer
     private static DiffStatus CompareObject(SchemaObject s, SchemaObject t, ObjectDiff diff)
     {
         bool different = false;
+        bool formattingOnly = false;
 
         if (s.Definition != null || t.Definition != null)
         {
@@ -103,6 +104,22 @@ public static class SchemaComparer
                     Status = FacetStatus.Changed
                 });
                 diff.Notes["changedLines"] = changed.ToString();
+            }
+            else if (!string.Equals(s.HashExact, t.HashExact, StringComparison.Ordinal))
+            {
+                // the same code, laid out differently: whitespace, indentation, blank lines. It is not
+                // a difference, so it counts in no number, brings no statement and is never called one;
+                // it is carried as its own labelled count so the layout drift is still visible.
+                formattingOnly = true;
+                diff.Notes["changedLines"] = "0";
+                diff.Facets.Add(new FacetDiff
+                {
+                    Group = "Definition",
+                    Name = "definition",
+                    SourceText = s.Exact,
+                    TargetText = t.Exact,
+                    Status = FacetStatus.Changed
+                });
             }
         }
 
@@ -129,7 +146,8 @@ public static class SchemaComparer
             });
         }
 
-        return different ? DiffStatus.Different : DiffStatus.Same;
+        if (different) return DiffStatus.Different;
+        return formattingOnly ? DiffStatus.FormattingOnly : DiffStatus.Same;
     }
 
     private static string Summarize(ObjectDiff diff)
@@ -138,6 +156,7 @@ public static class SchemaComparer
         if (diff.Status is DiffStatus.OnlyInSource) return "missing in target";
         if (diff.Status is DiffStatus.Failed) return "could not be read";
         if (diff.Status is DiffStatus.Same) return "";
+        if (diff.Status is DiffStatus.FormattingOnly) return "formatting only";
 
         if (diff.Kind is ObjectKind.Procedure or ObjectKind.View or ObjectKind.Function or ObjectKind.Trigger)
         {

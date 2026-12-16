@@ -279,12 +279,12 @@ public sealed class CompareController : Controller
         var (changedObjects, changes) = ChangeCount.Totals(r.Objects);
         return Json(new
         {
-            counts = new { same = r.Counts.Same, different = r.Counts.Different, onlySource = r.Counts.OnlyInSource, onlyTarget = r.Counts.OnlyInTarget, failed = r.Counts.Failed, total = r.Counts.Total },
+            counts = new { same = r.Counts.Same, different = r.Counts.Different, formattingOnly = r.Counts.FormattingOnly, onlySource = r.Counts.OnlyInSource, onlyTarget = r.Counts.OnlyInTarget, failed = r.Counts.Failed, total = r.Counts.Total },
             changes = new { objects = changedObjects, count = changes },
             kinds = Enum.GetValues<ObjectKind>().Select(k =>
             {
                 var c = r.For(k);
-                return new { kind = k.ToString(), total = job.Source!.CountOf(k) + 0, same = c.Same, different = c.Different, onlySource = c.OnlyInSource, onlyTarget = c.OnlyInTarget, failed = c.Failed, count = job.Source.CountOf(k) };
+                return new { kind = k.ToString(), total = job.Source!.CountOf(k) + 0, same = c.Same, different = c.Different, formattingOnly = c.FormattingOnly, onlySource = c.OnlyInSource, onlyTarget = c.OnlyInTarget, failed = c.Failed, count = job.Source.CountOf(k) };
             }),
             readMs = job.ReadMs,
             compareMs = job.CompareMs,
@@ -318,6 +318,7 @@ public sealed class CompareController : Controller
                     "same" => DiffStatus.Same,
                     "onlysource" => DiffStatus.OnlyInSource,
                     "onlytarget" => DiffStatus.OnlyInTarget,
+                    "formatting" => DiffStatus.FormattingOnly,
                     _ => DiffStatus.Failed
                 };
                 items = items.Where(o => o.Status == wanted);
@@ -363,8 +364,11 @@ public sealed class CompareController : Controller
         object payload;
         if (code)
         {
-            var src = job.Source!.Objects.TryGetValue(d.Key, out var s) ? s.Normalized : null;
-            var tgt = job.Target!.Objects.TryGetValue(d.Key, out var t) ? t.Normalized : null;
+            // a formatting-only pair shows its real text on both sides: the layout is the only thing
+            // that differs, and hiding it would make the panes look identical for no reason
+            var layoutOnly = d.Status == DiffStatus.FormattingOnly;
+            var src = job.Source!.Objects.TryGetValue(d.Key, out var s) ? (layoutOnly ? s.Exact : s.Normalized) : null;
+            var tgt = job.Target!.Objects.TryGetValue(d.Key, out var t) ? (layoutOnly ? t.Exact : t.Normalized) : null;
             var lines = TextDiff.Compute(src, tgt, !all).Select(l => new
             {
                 sourceLine = l.SourceLine, targetLine = l.TargetLine,
@@ -707,6 +711,7 @@ public sealed class CompareController : Controller
     {
         DiffStatus.Same => "same",
         DiffStatus.Different => "different",
+        DiffStatus.FormattingOnly => "formatting",
         DiffStatus.OnlyInSource => "onlysource",
         DiffStatus.OnlyInTarget => "onlytarget",
         _ => "failed"

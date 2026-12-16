@@ -6,8 +6,8 @@
   const fmt = (n) => (n ?? 0).toLocaleString('en-US');
   const esc = (s) => String(s ?? '').replace(/[&<>"']/g, (c) => ({ '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;' }[c]));
   const stripOrder = (s) => String(s).replace(/^\d{5}\|/, '');
-  const label = (s) => ({ all: 'All', same: 'Same', different: 'Different', onlysource: 'Only source', onlytarget: 'Only target', failed: 'Failed' }[s] || s);
-  const chipClass = (s) => ({ same: 'same', different: 'diff', onlysource: 'src', onlytarget: 'tgt', failed: 'fail' }[s] || 'same');
+  const label = (s) => ({ all: 'All', same: 'Same', different: 'Different', formatting: 'Formatting only', onlysource: 'Only source', onlytarget: 'Only target', failed: 'Failed' }[s] || s);
+  const chipClass = (s) => ({ same: 'same', different: 'diff', formatting: 'fmt', onlysource: 'src', onlytarget: 'tgt', failed: 'fail' }[s] || 'same');
   const facetClass = (s) => ({ same: 'same', changed: 'diff', added: 'src', removed: 'tgt' }[s] || 'same');
   const facetLabel = (s) => ({ same: 'Same', changed: 'Changed', added: 'Added', removed: 'Removed' }[s] || s);
 
@@ -20,7 +20,7 @@
 
   // theme -----------------------------------------------------------------------------------
   const pageQuery = new URLSearchParams(location.search);
-  setTheme(pageQuery.get('theme') || localStorage.getItem('theme') || 'light');
+  setTheme(pageQuery.get('theme') || localStorage.getItem('theme') || 'dark');
   $('themeToggle').addEventListener('click', (e) => {
     const t = e.target.closest('[data-theme]');
     if (t) setTheme(t.dataset.theme);
@@ -377,6 +377,13 @@
     f.focus();
   }
 
+  // A local instance reports its machine name as ".", which is not a name and has no business in
+  // front of a version, a database or a connection line. Nothing is printed for it, anywhere.
+  function isLocalServer(name) {
+    const s = String(name || '').trim().toLowerCase();
+    return s === '' || s === '.' || s === '(local)' || s === 'localhost' || s === '.\\' || s === '127.0.0.1' || s === '::1';
+  }
+
   function editionLabel(j) {
     const map = { 11: 'SQL Server 2012', 12: 'SQL Server 2014', 13: 'SQL Server 2016', 14: 'SQL Server 2017', 15: 'SQL Server 2019', 16: 'SQL Server 2022', 17: 'SQL Server 2025' };
     if (j.major && map[j.major]) return map[j.major];
@@ -474,7 +481,7 @@
     const t = sides.tgt;
     const el = $('syncTargetLabel');
     if (!el) return;
-    el.textContent = t.db ? 'target: ' + (t.server ? t.server + ' / ' : '') + t.db : 'no target chosen';
+    el.textContent = t.db ? 'target: ' + (isLocalServer(t.server) ? '' : t.server + ' / ') + t.db : 'no target chosen';
   }
 
   function emptyState() {
@@ -529,9 +536,14 @@
     if (avail < 60) return;
     const cs2 = getComputedStyle(el);
     const padY = (parseFloat(cs2.paddingTop) || 0) + (parseFloat(cs2.paddingBottom) || 0);
-    const n = Math.max(3, Math.floor((avail - padY) / 19));
-    el.style.flex = '0 0 auto';
-    el.style.height = (n * 19 + padY) + 'px';
+    // the height is fixed to whole rows; the width stays the pane's, so a long line scrolls
+    // inside the code box instead of running past the pane edge
+    const n = Math.max(3, Math.floor((avail - padY - 10) / 19));
+    el.style.flex = '0 1 auto';
+    el.style.minWidth = '0';
+    // the 7px left for the horizontal scrollbar keeps the last row whole: the bar sits under it
+    // instead of slicing through its text
+    el.style.height = (n * 19 + padY + 10) + 'px';
   }
   function sizeRows() {
     fitRows($('rows'), '.r', 24);
@@ -606,8 +618,8 @@
     }
     return out;
   }
-  const ST_DOT = { different: 'ch', onlysource: 'mi', onlytarget: 'ex', same: 'sm' };
-  const ST_BDG = { different: 'ch', onlysource: 'mi', onlytarget: 'ex', same: 'sm' };
+  const ST_DOT = { different: 'ch', formatting: 'fm', onlysource: 'mi', onlytarget: 'ex', same: 'sm' };
+  const ST_BDG = { different: 'ch', formatting: 'fm', onlysource: 'mi', onlytarget: 'ex', same: 'sm' };
   function shortType(k) {
     const t = String(k || '').toUpperCase();
     if (t.indexOf('TABLE') === 0) return 'TBL';
@@ -628,16 +640,23 @@
     if (s.connected) {
       // the database on top, the connection it came from underneath, the way the reference has it
       const login = s.auth === 'windows' ? 'Windows login' : ('SQL login' + (s.user ? ' \u00b7 ' + s.user : ''));
+      // one line each: the database, the connection it came from, the version it reported. A local
+      // server (".") contributes nothing to the connection line - it is not a name.
+      const where = isLocalServer(s.server) ? '' : esc(s.server);
+      const conn = (where ? where + ' \u00b7 ' : '') + esc(login);
+      const ver = s.edition ? esc(s.edition) : '';
       chip.innerHTML = '<span class="cnm">' + esc(s.db || 'choose a database') + '</span>' +
-        '<span class="ccx">' + esc(s.server) + (s.edition ? ' \u00b7 ' + esc(s.edition) : ' \u00b7 ' + esc(login)) + '</span>';
+        '<span class="ccx">' + conn + '</span>' +
+        (ver ? '<span class="cvr">' + ver + '</span>' : '');
       if (btn) btn.classList.remove('off');
       if (creds && !creds.dataset.keep) creds.classList.add('hidden');
       if (frow) frow.classList.remove('hidden');
-      if (srvEl) srvEl.textContent = s.server + (s.edition ? ' \u00b7 ' + s.edition : '');
+      if (srvEl) srvEl.textContent = (isLocalServer(s.server) ? '' : s.server + (s.edition ? ' \u00b7 ' : '')) + (s.edition || '');
       if (cnt) cnt.textContent = s.dbs.length + ' database' + (s.dbs.length === 1 ? '' : 's');
     } else {
       chip.innerHTML = '<span class="cnm">Not connected</span>' +
-        '<span class="ccx">' + (s.busy ? 'connecting\u2026' : 'choose a server and database') + '</span>';
+        '<span class="ccx">' + (s.busy ? 'connecting\u2026' : 'choose a server and database') + '</span>' +
+        '<span class="cvr"></span>';
       if (btn) btn.classList.add('off');
       if (creds) creds.classList.remove('hidden');
       if (frow) frow.classList.add('hidden');
@@ -801,6 +820,18 @@
     setNum('hTgt', c ? c.onlyTarget : 0);
     setNum('hFail', c ? (c.failed || 0) : 0);
     const fw = $('hFailWrap'); if (fw) fw.classList.toggle('hide', !(c && c.failed));
+    // formatting only: its own labelled number, never added to the changed total and never called
+    // a difference. It is here so layout drift is visible without polluting the real count.
+    setNum('hFmt', c ? (c.formattingOnly || 0) : 0);
+    // the line is always there once there is a comparison: a zero is a fact, and hiding it would
+    // make the next non-zero look like a new thing
+    const fmw = $('hFmtWrap'); if (fmw) fmw.classList.toggle('hide', !c);
+    const ot = $('oreadTotal'); if (ot) ot.textContent = c ? fmt(c.total) : dash;
+    const crumb = $('crumb');
+    if (crumb) {
+      const a = (sides.src && sides.src.db) || '', b2 = (sides.tgt && sides.tgt.db) || '';
+      crumb.textContent = a && b2 ? a + ' \u2192 ' + b2 : '';
+    }
 
     const ar = $('ar-n'); if (ar) ar.textContent = c ? fmt(diffTotal) : dash;
 
@@ -1085,6 +1116,7 @@
     switch (status) {
       case 'differences': return diffs;
       case 'different': return c.different || 0;
+      case 'formatting': return c.formattingOnly || 0;
       case 'same': return c.same || 0;
       case 'onlysource': return c.onlySource || 0;
       case 'onlytarget': return c.onlyTarget || 0;
@@ -1128,6 +1160,12 @@
 
 
   let listToken = 0;
+  ['DOMContentLoaded', 'load', 'pageshow'].forEach((ev) => window.addEventListener(ev, () => {
+    setTimeout(clearUnaskedSearch, 0);
+    setTimeout(clearUnaskedSearch, 400);
+    setTimeout(clearUnaskedSearch, 1500);
+  }));
+
   async function loadObjects() {
     const token = ++listToken;
     const params = new URLSearchParams({ kind: state.kind || '', status: state.status, q: state.q });
@@ -1141,7 +1179,14 @@
       const c = state.summary ? state.summary.counts : null;
       const changed = c ? c.different + c.onlySource + c.onlyTarget + (c.failed || 0) : 0;
       const shown = j.count || 0;
-      dc.textContent = shown === changed ? fmt(shown) + ' changed' : fmt(shown) + ' of ' + fmt(changed) + ' changed';
+      // the formatting-only view has its own name: these objects are not changes and are never
+      // added to the changed count, so the list must not call them changed either
+      if (state.status === 'formatting') {
+        const all = c ? (c.formattingOnly || 0) : 0;
+        dc.textContent = shown === all ? fmt(shown) + ' formatting only' : fmt(shown) + ' of ' + fmt(all) + ' formatting only';
+      } else {
+        dc.textContent = shown === changed ? fmt(shown) + ' changed' : fmt(shown) + ' of ' + fmt(changed) + ' changed';
+      }
     }
     renderRows();
   }
@@ -1169,7 +1214,7 @@
   function rowHtml(o) {
     const st = statementsFor(o);
     const on = st.length > 0 && st.every((x) => syncState.selected.has(x.index));
-    const cls = 'st-' + ({ different: 'diff', onlysource: 'src', onlytarget: 'tgt', failed: 'fail', same: 'same' }[o.status] || 'diff');
+    const cls = 'st-' + ({ different: 'diff', formatting: 'fmt', onlysource: 'src', onlytarget: 'tgt', failed: 'fail', same: 'same' }[o.status] || 'diff');
     const manual = manualFor(o);
     const right = manual
       ? '<span class="why man" title="' + esc(manual) + '">needs a hand</span>'
@@ -1200,6 +1245,7 @@
     // grouped by what happened to the object: the type is already the chip row above
     const GROUPS = [
       ['different', 'Different', 'diff'],
+      ['formatting', 'Formatting only', 'fmt'],
       ['onlysource', 'Only in source', 'src'],
       ['onlytarget', 'Only in target', 'tgt'],
       ['failed', 'Could not be read', 'fail']
@@ -1209,7 +1255,7 @@
       const items = rows.filter((o) => o.status === status);
       if (!items.length) return;
       const c = state.summary ? state.summary.counts : null;
-      const whole = c ? ({ different: c.different, onlysource: c.onlySource, onlytarget: c.onlyTarget, failed: c.failed || 0 }[status] || 0) : 0;
+      const whole = c ? ({ different: c.different, formatting: c.formattingOnly || 0, onlysource: c.onlySource, onlytarget: c.onlyTarget, failed: c.failed || 0 }[status] || 0) : 0;
       const count = items.length === whole ? fmt(items.length) : fmt(items.length) + ' of ' + fmt(whole);
       html.push('<div class="grp"><i class="gd ' + cls + '"></i><span class="gn">' + esc(label) + '</span>' +
         '<span class="gc">' + count + '</span></div>');
@@ -1287,7 +1333,19 @@
     if (state.selected) await select(state.selected, $('rows').querySelector('.row.on'));
   });
 
+  // The browser's own autofill writes the SQL login into the first text box it finds next to the
+  // password field, and back-navigation restores what was there. The search box must only ever hold
+  // what he typed, so a value that arrived without a keystroke is cleared.
+  let searchTyped = false;
+  function clearUnaskedSearch() {
+    const el = $('search');
+    if (!el || searchTyped || !el.value) return;
+    el.value = '';
+    if (state.q) { state.q = ''; if (state.jobId) loadObjects(); }
+  }
+
   $('search').addEventListener('input', (e) => {
+    searchTyped = true;
     clearTimeout(window.__q);
     window.__q = setTimeout(() => { state.q = e.target.value.trim(); if (state.jobId) loadObjects(); }, 220);
   });
@@ -1335,7 +1393,7 @@
     // each pane says which connection it is showing, and the bar above them names the object
     // plain "SOURCE  ACCOUNT": the database name only. A local server reports itself as ".", which
     // has no business in front of a database name; the full connection is on the pane's tooltip.
-    const local = (s) => !s || s === '.' || s === '(local)' || s === 'localhost';
+    const local = isLocalServer;
     setT('psrcConn', srcDb);
     setT('ptgtConn', tgtDb);
     const sc = $('psrcConn'); if (sc) sc.title = (local(srcSrv) ? '' : srcSrv + ' / ') + srcDb;
@@ -1347,7 +1405,11 @@
     const ob = document.querySelector('.objbar');
     if (ob) ob.classList.toggle('hide', !d.name);
     const changeRows = (d.groups || []).reduce((n, g) => n + g.rows.filter((r) => r.status !== 'same').length, 0);
-    setT('objMeta', d.code ? '' : (changeRows ? fmt(changeRows) + ' change' + (changeRows === 1 ? '' : 's') : ''));
+    // a formatting-only object says so on the bar above the panes: the panes show the real layout,
+    // and nothing here is a change or will be run
+    setT('objMeta', d.status === 'formatting'
+      ? 'formatting only \u00b7 nothing to run'
+      : (d.code ? '' : (changeRows ? fmt(changeRows) + ' change' + (changeRows === 1 ? '' : 's') : '')));
 
     const src = $('paneSrc'), tgt = $('paneTgt');
     const note = (t) => '<div class="empty-note"><span class="t">' + t + '</span><span class="d">Nothing to show for this object.</span></div>';
@@ -1384,16 +1446,17 @@
     if (d.code) {
       const changed = d.lines.filter((l) => l.status !== 'same' && !l.gap).length;
       const total = d.lines.filter((l) => !l.gap).length;
-      setT('psrcMeta', changed + ' of ' + total + ' lines differ');
-      setT('ptgtMeta', changed + ' of ' + total + ' lines differ');
+      const fmtOnly = d.status === 'formatting';
+      setT('psrcMeta', fmtOnly ? 'formatting only \u00b7 nothing to run' : changed + ' of ' + total + ' lines differ');
+      setT('ptgtMeta', fmtOnly ? 'formatting only \u00b7 nothing to run' : changed + ' of ' + total + ' lines differ');
       const a = [], b = [];
       d.lines.forEach((l) => {
         if (l.gap) {
-          const h = '<div class="cl hunk"><span class="ln"></span><span class="tx">' + l.gapCount + ' lines \u2304</span></div>';
+          const h = '<div class="cl hunk"><span class="ln"></span><span class="tx">' + l.gapCount + (l.gapCount === 1 ? ' line' : ' lines') + ' \u2304</span></div>';
           a.push(h); b.push(h); return;
         }
-        const sCls = l.status === 'same' ? '' : (l.sourceText == null ? 'dph' : 'dch');
-        const tCls = l.status === 'same' ? '' : (l.targetText == null ? 'dph' : 'dch');
+        const sCls = l.status === 'same' ? '' : (l.sourceText == null ? 'dph' : (fmtOnly ? 'dfm' : 'dch'));
+        const tCls = l.status === 'same' ? '' : (l.targetText == null ? 'dph' : (fmtOnly ? 'dfm' : 'dch'));
         a.push('<div class="cl ' + sCls + '"><span class="ln">' + (l.sourceLine == null ? '' : l.sourceLine) + '</span>' +
           '<span class="tx">' + (l.sourceText == null ? '' : hl(l.sourceText)) + '</span></div>');
         b.push('<div class="cl ' + tCls + '"><span class="ln">' + (l.targetLine == null ? '' : l.targetLine) + '</span>' +
@@ -1401,6 +1464,9 @@
       });
       src.innerHTML = a.join('') || note('Empty definition');
       tgt.innerHTML = b.join('') || note('Empty definition');
+      const ms = $('mmapSrc'), mt = $('mmapTgt');
+      if (ms) ms.classList.toggle('fmt', fmtOnly);
+      if (mt) mt.classList.toggle('fmt', fmtOnly);
       paintMap('mmapSrc', d.lines);
       paintMap('mmapTgt', d.lines);
       fitCode(src); fitCode(tgt);
@@ -1626,7 +1692,7 @@
     const bar = $('execBar');
     bar.classList.remove('hidden');
     bar.innerHTML = '<b>Run ' + chosen.length + ' statement' + (chosen.length === 1 ? '' : 's') + ' on ' +
-      esc(t.server || 'the target server') + ' / ' + esc(t.db || 'no database') + '?</b>' +
+      (isLocalServer(t.server) ? 'this server / ' : esc(t.server) + ' / ') + esc(t.db || 'no database') + '?</b>' +
       '<span class="note">' + esc(preview) + '</span>' +
       '<span class="note">' + summaryLine(chosen) + '</span>' +
       warningsHtml(chosen, dest, skipped, removals, manualCount) +
@@ -1847,7 +1913,7 @@
       if (!el) continue;
       const text = !s.connected
         ? s.name + ' not connected'
-        : s.name + ': ' + s.server + (s.db ? ' / ' + s.db : ' / no database chosen');
+        : s.name + ': ' + (isLocalServer(s.server) ? '' : s.server + ' / ') + (s.db || 'no database chosen');
       el.innerHTML = '<i class="dot ' + (s.connected ? '' : 'idle') + '"></i>' + esc(text);
     }
     paintDockTarget();

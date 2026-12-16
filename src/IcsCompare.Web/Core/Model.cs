@@ -5,7 +5,7 @@ namespace IcsCompare.Web.Core;
 
 public enum ObjectKind { Table, View, Procedure, Function, Trigger, Sequence, Synonym, Permission }
 
-public enum DiffStatus { Same, Different, OnlyInSource, OnlyInTarget, Failed }
+public enum DiffStatus { Same, Different, FormattingOnly, OnlyInSource, OnlyInTarget, Failed }
 
 public enum FacetStatus { Same, Added, Removed, Changed }
 
@@ -20,9 +20,15 @@ public sealed class SchemaObject
 
     /// Raw text of a code object (procedure, view, function, trigger), as the server returned it.
     public string? Definition { get; set; }
-    /// Normalised text used for comparison.
+    /// Normalised text used for comparison: layout removed outside literals, so two modules that
+    /// differ only in formatting compare equal.
     public string? Normalized { get; set; }
+    /// The same text with its layout kept (line endings normalised, trailing blanks trimmed).
+    /// This is what the panes show, and it is what tells a formatting-only difference from none.
+    public string? Exact { get; set; }
     public string Hash { get; set; } = "";
+    /// Hash of the exact text: equal when the object is the same down to its layout.
+    public string HashExact { get; set; } = "";
     /// Set when the object could not be read. It is then reported as Failed, never as Same.
     public string? Error { get; set; }
     /// True when the server marks the object as shipped by SQL Server. Such an object is still read,
@@ -45,6 +51,8 @@ public sealed class SchemaObject
     public void SetDefinition(string raw, bool ignoreFormatting)
     {
         Definition = raw;
+        Exact = TextNormalizer.Normalize(raw, false);
+        HashExact = TextNormalizer.Hash(Exact);
         Normalized = TextNormalizer.Normalize(raw, ignoreFormatting);
         Hash = TextNormalizer.Hash(ignoreFormatting ? TextNormalizer.Flatten(raw) : Normalized);
         Facets["definition"] = Normalized;
@@ -104,14 +112,15 @@ public sealed class ObjectDiff
 
 public sealed class StatusCounts
 {
-    public int Same, Different, OnlyInSource, OnlyInTarget, Failed;
-    public int Total => Same + Different + OnlyInSource + OnlyInTarget + Failed;
+    public int Same, Different, FormattingOnly, OnlyInSource, OnlyInTarget, Failed;
+    public int Total => Same + Different + FormattingOnly + OnlyInSource + OnlyInTarget + Failed;
     public void Add(DiffStatus s)
     {
         switch (s)
         {
             case DiffStatus.Same: Same++; break;
             case DiffStatus.Different: Different++; break;
+            case DiffStatus.FormattingOnly: FormattingOnly++; break;
             case DiffStatus.OnlyInSource: OnlyInSource++; break;
             case DiffStatus.OnlyInTarget: OnlyInTarget++; break;
             default: Failed++; break;
@@ -165,17 +174,19 @@ public static class TextNormalizer
         if (string.IsNullOrEmpty(text)) return "";
         var s = text.Replace("\r\n", "\n").Replace('\r', '\n');
         var sb = new StringBuilder(s.Length);
-        bool inLiteral = false;
         bool pendingSpace = false;
-        foreach (var c in s)
+        for (int i = 0; i < s.Length; i++)
         {
-            if (inLiteral)
+            var end = LiteralEnd(s, i);
+            if (end > i)
             {
-                sb.Append(c);
-                if (c == '\'') inLiteral = false;
+                if (pendingSpace && sb.Length > 0) sb.Append(' ');
+                pendingSpace = false;
+                sb.Append(s, i, end - i);
+                i = end - 1;
                 continue;
             }
-            if (c == '\'') { if (pendingSpace && sb.Length > 0) sb.Append(' '); pendingSpace = false; sb.Append(c); inLiteral = true; continue; }
+            var c = s[i];
             if (char.IsWhiteSpace(c)) { pendingSpace = true; continue; }
             if (pendingSpace && sb.Length > 0) sb.Append(' ');
             pendingSpace = false;
@@ -184,21 +195,60 @@ public static class TextNormalizer
         return sb.ToString();
     }
 
+    /// <summary>
+    /// Where a literal or a quoted identifier ends, starting at i, or -1 when i does not open one.
+    /// Inside them every character counts, so whitespace is never touched there: 'a  b' is not
+    /// 'a b', and neither is [a  b]. A doubled quote inside a literal is an escaped quote, not the
+    /// end of it, so 'it''s' stays one literal.
+    /// </summary>
+    private static int LiteralEnd(string s, int i)
+    {
+        var c = s[i];
+        if (c == '\'')
+        {
+            for (int j = i + 1; j < s.Length; j++)
+            {
+                if (s[j] != '\'') continue;
+                if (j + 1 < s.Length && s[j + 1] == '\'') { j++; continue; }
+                return j + 1;
+            }
+            return s.Length;
+        }
+        if (c == '[')
+        {
+            var j = s.IndexOf(']', i + 1);
+            return j < 0 ? s.Length : j + 1;
+        }
+        if (c == '"')
+        {
+            for (int j = i + 1; j < s.Length; j++)
+            {
+                if (s[j] != '"') continue;
+                if (j + 1 < s.Length && s[j + 1] == '"') { j++; continue; }
+                return j + 1;
+            }
+            return s.Length;
+        }
+        return -1;
+    }
+
     private static string Collapse(string line)
     {
         line = line.Trim();
         var sb = new StringBuilder(line.Length);
-        bool inLiteral = false;
         bool pendingSpace = false;
-        foreach (var c in line)
+        for (int i = 0; i < line.Length; i++)
         {
-            if (inLiteral)
+            var end = LiteralEnd(line, i);
+            if (end > i)
             {
-                sb.Append(c);
-                if (c == '\'') inLiteral = false;
+                if (pendingSpace && sb.Length > 0) sb.Append(' ');
+                pendingSpace = false;
+                sb.Append(line, i, end - i);
+                i = end - 1;
                 continue;
             }
-            if (c == '\'') { if (pendingSpace && sb.Length > 0) sb.Append(' '); pendingSpace = false; sb.Append(c); inLiteral = true; continue; }
+            var c = line[i];
             if (char.IsWhiteSpace(c)) { pendingSpace = true; continue; }
             if (pendingSpace && sb.Length > 0) sb.Append(' ');
             pendingSpace = false;
