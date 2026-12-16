@@ -1,0 +1,165 @@
+/* ============================================================================
+   Direction A — glass chrome, paper body.
+   Composition: the field is the page. The rail, the differences stage, each
+   code pane, each stat card and the footer are separate glass layers standing
+   on that field, with the field visible in the margins and the gutters.
+   Code lines stay on opaque plates. Material only: layout, ids and the
+   script stay in app.css and app.js.
+   ========================================================================== */
+
+:root{
+  --g-slab:rgba(255,255,255,.60); --g-slab-bd:rgba(255,255,255,.92); --g-slab-blur:22px;
+  --g-card:rgba(255,255,255,.62); --g-chrome:rgba(255,255,255,.30);
+  --g-plate:#ffffff; --g-pick:rgba(255,255,255,.97); --g-rim:rgba(255,255,255,.95);
+  --g-line:#e6e8ee; --g-line2:#d3d8e2;
+  --g-shadow:0 1px 2px rgba(16,19,24,.07),0 24px 44px -30px rgba(16,19,24,.55),inset 0 1px 0 var(--g-rim);
+  --g-shadow-sm:0 1px 2px rgba(16,19,24,.06),inset 0 1px 0 var(--g-rim);
+  --g-dch:rgba(247,144,9,.10); --g-mis-bg:rgba(240,68,56,.08);
+  --g-field:
+    radial-gradient(760px 620px at 4% -6%, rgba(64,84,238,.62), transparent 66%),
+    radial-gradient(820px 640px at 100% -10%, rgba(126,74,244,.50), transparent 64%),
+    radial-gradient(900px 560px at 70% 112%, rgba(0,178,164,.34), transparent 66%),
+    radial-gradient(620px 420px at 12% 96%, rgba(96,120,240,.26), transparent 70%),
+    linear-gradient(158deg,#dfe6f4 0%,#d3ddef 46%,#cad6ea 100%);
+}
+[data-theme="dark"]{
+  --g-slab:rgba(19,25,37,.62); --g-slab-bd:rgba(255,255,255,.12); --g-slab-blur:22px;
+  --g-card:rgba(255,255,255,.075); --g-chrome:rgba(255,255,255,.045);
+  --g-plate:#0d131d; --g-pick:rgba(17,24,35,.97); --g-rim:rgba(255,255,255,.14);
+  --g-line:#232935; --g-line2:#333a49;
+  --g-shadow:0 1px 1px rgba(0,0,0,.55),0 28px 52px -30px rgba(0,0,0,.95),inset 0 1px 0 var(--g-rim);
+  --g-shadow-sm:0 1px 1px rgba(0,0,0,.5),inset 0 1px 0 var(--g-rim);
+  --g-dch:rgba(240,192,122,.10); --g-mis-bg:rgba(200,64,54,.10);
+  --g-field:
+    radial-gradient(760px 620px at 2% -8%, rgba(48,72,226,.60), transparent 66%),
+    radial-gradient(820px 640px at 100% -12%, rgba(122,70,240,.46), transparent 64%),
+    radial-gradient(900px 560px at 72% 114%, rgba(0,176,160,.26), transparent 66%),
+    radial-gradient(620px 420px at 10% 98%, rgba(70,96,220,.22), transparent 70%),
+    linear-gradient(158deg,#04060b 0%,#070a11 50%,#03050a 100%);
+}
+
+/* ---------- the field is the page ---------- */
+body{background:var(--g-field) fixed !important;background-color:#dbe3f1 !important}
+[data-theme="dark"] body{background-color:#05070c !important}
+
+/* real margins, so the field is visible on all four sides */
+.app{padding:16px 20px 10px;gap:10px}
+@media (max-width:1120px){ .app{padding:12px 14px 8px;gap:8px} }
+
+/* the container is only a column of layers now, not a surface */
+.app .one,.app.has-result .one{
+  background:none !important;background-image:none !important;border:0 !important;
+  box-shadow:none !important;border-radius:0;
+  -webkit-backdrop-filter:none !important;backdrop-filter:none !important;
+  gap:10px}
+@media (max-width:1120px){ .app .one{gap:8px} }
+
+/* the stat row and the footer are layers like the bands, so they align to the
+   same left and right edges and the list gets the height back */
+.statrow{padding:0 !important}
+@media (max-width:1120px){ .statrow{padding:0 !important} }
+.low{flex:0 0 176px !important}
+@media (max-width:1120px){ .low{flex:0 0 168px !important} }
+
+/* the stat cards and the footer keep their glass but give the list its height */
+.statrow .stat{padding:8px 14px 9px !important}
+.statrow .stat .v{font-size:22px !important;line-height:1.15 !important}
+.foot{height:48px !important}
+@media (max-width:1120px){ .foot{height:46px !important} }
+
+/* ---------- every region is its own glass layer on the field ---------- */
+.cbar,.up .band,.low .pane,.statrow .stat,.foot{
+  background:var(--g-slab) !important;
+  border:1px solid var(--g-slab-bd) !important;
+  border-radius:13px;
+  box-shadow:var(--g-shadow) !important;
+  -webkit-backdrop-filter:blur(var(--g-slab-blur)) saturate(160%);
+  backdrop-filter:blur(var(--g-slab-blur)) saturate(160%)}
+[data-theme="dark"] .cbar,[data-theme="dark"] .up .band,[data-theme="dark"] .low .pane,
+[data-theme="dark"] .statrow .stat,[data-theme="dark"] .foot{
+  background:var(--g-slab) !important;
+  border-color:var(--g-slab-bd) !important;
+  box-shadow:var(--g-shadow) !important}
+
+/* the rail keeps its chips on a slightly brighter plate */
+.cbar{padding:0 12px}
+.up .band,.low .pane{overflow:hidden}
+.low{gap:10px}
+.low .band + .band{border-left:0 !important}
+@media (max-width:1120px){ .low{gap:8px} }
+
+/* ---------- chrome strips inside a glass card ---------- */
+.bh,.gh{background:var(--g-chrome) !important;box-shadow:inset 0 1px 0 var(--g-rim)}
+[data-theme="dark"] .bh,[data-theme="dark"] .gh{background:var(--g-chrome) !important}
+.bh,.gh{border-bottom:1px solid var(--g-line)}
+.foot{border-top:1px solid var(--g-slab-bd) !important}
+[data-theme="dark"] .foot{border-top-color:var(--g-slab-bd) !important}
+
+/* ---------- controls ride on the glass as small cards ---------- */
+.chipbtn,.arrow,.mini,.mini-search,.foot .ghost,.seg{
+  background:var(--g-card) !important;
+  border:1px solid var(--g-line2) !important;
+  box-shadow:var(--g-shadow-sm) !important}
+[data-theme="dark"] .chipbtn,[data-theme="dark"] .arrow,[data-theme="dark"] .mini,
+[data-theme="dark"] .mini-search,[data-theme="dark"] .foot .ghost,[data-theme="dark"] .seg{
+  background:var(--g-card) !important;
+  border-color:var(--g-line2) !important;
+  box-shadow:var(--g-shadow-sm) !important}
+.chipbtn:hover,.arrow:hover{background:var(--g-card) !important}
+[data-theme="dark"] .chipbtn:hover,[data-theme="dark"] .arrow:hover{background:rgba(255,255,255,.13) !important}
+
+/* ---------- the stage: rows sit on the glass, no card of their own ---------- */
+.rows{background:transparent !important}
+.r:hover{background:rgba(75,92,240,.07) !important}
+.r.on{background:rgba(75,92,240,.12) !important;box-shadow:inset 0 0 0 1px rgba(75,92,240,.30) !important}
+[data-theme="dark"] .r:hover{background:rgba(255,255,255,.05) !important}
+[data-theme="dark"] .r.on{background:rgba(139,147,255,.16) !important;box-shadow:inset 0 0 0 1px rgba(139,147,255,.32) !important}
+
+/* ---------- every code line on an opaque plate ---------- */
+.code{background:var(--g-plate) !important}
+[data-theme="dark"] .code{background:var(--g-plate) !important}
+.cl.dch{background:var(--g-dch) !important;box-shadow:inset 3px 0 0 #f79009 !important}
+.cl.dmi{background:var(--g-mis-bg) !important;box-shadow:inset 3px 0 0 #f04438 !important}
+[data-theme="dark"] .cl.dch{background:var(--g-dch) !important;box-shadow:inset 2px 0 0 #f79009 !important}
+[data-theme="dark"] .cl.dmi{background:var(--g-mis-bg) !important;box-shadow:inset 2px 0 0 #f04438 !important}
+
+/* ---------- code text that has to stay readable on the plate ---------- */
+.cl .cm{color:#5c6a7c !important}
+[data-theme="dark"] .cl .cm{color:#93a1b6 !important}
+.cl.hunk,.cl.hunk .tx{color:#5b6675 !important}
+[data-theme="dark"] .cl.hunk,[data-theme="dark"] .cl.hunk .tx{color:#93a1b6 !important}
+.code .cl.dph .tx{color:#5b6675 !important}
+[data-theme="dark"] .code .cl.dph .tx{color:#93a1b6 !important}
+.code .cl .ln{color:#77839a !important}
+[data-theme="dark"] .code .cl .ln{color:#7a8698 !important}
+
+/* the ghost button keeps its label on dark chrome */
+.foot .ghost{color:var(--ink2)}
+[data-theme="dark"] .foot .ghost{color:#dbe3ee !important}
+[data-theme="dark"] .foot .ghost:hover{background:rgba(255,255,255,.13) !important}
+
+/* ---------- the picker floats above the glass ---------- */
+.pick{
+  background:var(--g-pick) !important;
+  border:1px solid var(--g-line2) !important;
+  box-shadow:0 30px 60px -30px rgba(16,19,24,.5) !important;
+  -webkit-backdrop-filter:blur(24px) saturate(150%);backdrop-filter:blur(24px) saturate(150%)}
+[data-theme="dark"] .pick{background:var(--g-pick) !important}
+.pick .ph,.pick .creds{background:var(--g-chrome) !important;border-bottom:1px solid var(--g-line)}
+.pick .fld input,.pick .dbfilter{background:var(--g-card) !important;border-color:var(--g-line2) !important}
+[data-theme="dark"] .pick .fld input,[data-theme="dark"] .pick .dbfilter{
+  background:rgba(255,255,255,.06) !important;border-color:var(--g-line2) !important;color:#dbe3ee !important}
+.pick .pr.on{background:rgba(75,92,240,.12) !important;box-shadow:inset 0 0 0 1px rgba(75,92,240,.30) !important}
+[data-theme="dark"] .pick .pr:hover{background:rgba(255,255,255,.05) !important}
+[data-theme="dark"] .pick .pr.on{background:rgba(139,147,255,.16) !important;box-shadow:inset 0 0 0 1px rgba(139,147,255,.32) !important}
+
+/* ---------- status line sits on the field, not on a layer ---------- */
+.statusbar{background:transparent !important;border:0 !important;padding:0 4px !important}
+[data-theme="dark"] .statusbar{background:transparent !important;border:0 !important}
+
+/* narrow screens: a clipped database name reads as broken, give it an ellipsis */
+@media (max-width:1120px){
+  .pane .bh .db{flex:0 0 auto;max-width:76px;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .pane .bh .obj{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+  .pane .bh .r{flex:0 0 auto}
+}
