@@ -66,27 +66,51 @@ public static class TextDiff
         return collapse ? Collapse(rows) : rows;
     }
 
-    /// A removed line immediately followed by an added line is shown as one changed row with word-level marks.
+    /// A run of removed lines followed by a run of added lines is zipped positionally,
+    /// so the two sides stay aligned and the shorter run is padded with blanks.
     private static void PairAdjacent(List<DiffLine> rows)
     {
-        for (int i = 0; i < rows.Count - 1; i++)
+        for (int i = 0; i < rows.Count; i++)
         {
             if (rows[i].Status != LineStatus.Removed) continue;
-            int j = i + 1;
-            while (j < rows.Count && rows[j].Status == LineStatus.Added)
+            int remStart = i;
+            while (i < rows.Count && rows[i].Status == LineStatus.Removed) i++;
+            int addStart = i;
+            int addEnd = addStart;
+            while (addEnd < rows.Count && rows[addEnd].Status == LineStatus.Added) addEnd++;
+            if (addEnd == addStart) continue;
+
+            int remCount = addStart - remStart;
+            int addCount = addEnd - addStart;
+            int pairs = Math.Min(remCount, addCount);
+            var replacements = new List<DiffLine>();
+            for (int k = 0; k < pairs; k++)
             {
-                if (string.Equals(rows[i].SourceText, rows[j].TargetText, StringComparison.Ordinal)) break;
-                if (Similarity(rows[i].SourceText ?? "", rows[j].TargetText ?? "") < 0.4) { j++; continue; }
-                var (sh, th) = WordDiff.Highlight(rows[i].SourceText ?? "", rows[j].TargetText ?? "");
-                rows[i] = new DiffLine
+                var left = rows[remStart + k];
+                var right = rows[addStart + k];
+                var similar = Similarity(left.SourceText ?? "", right.TargetText ?? "") >= 0.4;
+                var (sh, th) = similar
+                    ? WordDiff.Highlight(left.SourceText ?? "", right.TargetText ?? "")
+                    : (System.Net.WebUtility.HtmlEncode(left.SourceText ?? ""), System.Net.WebUtility.HtmlEncode(right.TargetText ?? ""));
+                replacements.Add(new DiffLine
                 {
-                    SourceLine = rows[i].SourceLine, TargetLine = rows[j].TargetLine,
-                    SourceText = rows[i].SourceText, TargetText = rows[j].TargetText,
-                    Status = LineStatus.Changed, SourceHighlight = sh, TargetHighlight = th
-                };
-                rows.RemoveAt(j);
-                break;
+                    SourceLine = left.SourceLine,
+                    TargetLine = right.TargetLine,
+                    SourceText = left.SourceText,
+                    TargetText = right.TargetText,
+                    Status = LineStatus.Changed,
+                    SourceHighlight = sh,
+                    TargetHighlight = th
+                });
             }
+            for (int k = pairs; k < remCount; k++)
+                replacements.Add(new DiffLine { SourceLine = rows[remStart + k].SourceLine, SourceText = rows[remStart + k].SourceText, Status = LineStatus.Removed });
+            for (int k = pairs; k < addCount; k++)
+                replacements.Add(new DiffLine { TargetLine = rows[addStart + k].TargetLine, TargetText = rows[addStart + k].TargetText, Status = LineStatus.Added });
+
+            rows.RemoveRange(remStart, addEnd - remStart);
+            rows.InsertRange(remStart, replacements);
+            i = remStart + replacements.Count - 1;
         }
     }
 
