@@ -229,3 +229,53 @@ button:disabled,.btn:disabled,[aria-disabled="true"]{cursor:not-allowed}
 .conns.compact .conn-head .conn-state:first-of-type{display:none}
 .conns.compact .conn-head .conn-state{margin-left:auto}
 .conns.compact .conn-head .dot{margin-left:2px}
+
+/* ---- responsiveness: the connection stage and the workbench must never overflow ------------- */
+.app{max-width:100%;overflow-x:clip}
+.conns{grid-template-columns:repeat(auto-fit,minmax(min(430px,100%),1fr))}
+.conn,.field,.list,.detail,.rail,.conns>*,.work>*{min-width:0}
+.field input,.field select,.authpick,.authpick>*{min-width:0;max-width:100%}
+.authbtn{flex:1 1 0;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.actionbar{flex-wrap:wrap}
+.actionbar .crednote{flex:1 1 260px;min-width:0}
+.summary{grid-template-columns:repeat(auto-fit,minmax(118px,1fr))}
+@media (max-width:1180px){
+  .work{grid-template-columns:1fr 1fr}
+  .rail{grid-column:1/-1;display:flex;align-items:center;gap:10px;flex-wrap:wrap;padding:10px 12px}
+  .rail .rail-h{padding:0 4px 0 0}
+  #railRows{display:flex;gap:8px;flex-wrap:wrap;flex:1}
+  #railRows .rail-row{min-width:150px;flex:1 1 150px;border:1px solid var(--line)}
+  .detail{grid-column:1/-1}
+}
+@media (max-width:900px){
+  .topbar{padding:14px 16px 8px}
+  .conns{padding:6px 16px 0;gap:12px}
+  .actionbar{width:calc(100% - 32px);margin:12px auto 0}
+  .summary{padding:0 16px}
+  .work{grid-template-columns:1fr;padding:0 16px}
+  .rail,.detail{grid-column:auto}
+  .rows{max-height:none}
+  .drawer{right:10px;left:10px;top:60px;bottom:10px;width:auto}
+  .dr-b{grid-template-columns:1fr}
+  .stmts{border-right:0;border-bottom:1px solid var(--line);max-height:180px}
+}
+
+/* ---- tighter rhythm: same type sizes and field heights, less air ---------------------------- */
+.topbar{padding:12px 24px 6px}
+.conns{gap:12px;padding:4px 24px 0}
+.conn{padding:14px 16px}
+.conn-head{margin-bottom:10px}
+.conn-form{gap:9px}
+.field{gap:4px}
+.conn-foot{margin-top:10px;padding-top:10px}
+.actionbar{margin:10px auto 0;padding:10px 14px}
+.crednote{margin:8px auto 0}
+.summary{margin:10px auto 0}
+.sum-cell{padding:9px 12px}
+.sum-cell .n{font-size:22px}
+.work{margin:10px auto 20px;gap:12px}
+.rail{padding:10px}
+.rail-h{padding:0 4px 6px}
+.dblist{max-height:172px}
+.dbrow{padding:8px 11px}
+@media (max-width:900px){.conns{padding:4px 16px 0}.actionbar{width:calc(100% - 32px);margin:8px auto 0}.work{padding:0 16px;margin:8px auto 16px}}

@@ -22,6 +22,7 @@
   }
 
   const cap = (s) => sides[s].name;
+  const pre = (k) => (k === 'src' ? 'Src' : 'Tgt');
 
   // remember --------------------------------------------------------------------------------
   async function loadRemembered() {
@@ -81,11 +82,13 @@
     $(k + 'PassField').classList.toggle('hide', windows);
   }
 
-  function readSide(k) {
+  function readSide(k, probe) {
     const s = sides[k];
     return {
       server: $(k + 'Server').value.trim(),
-      database: s.db || '',
+      // a test or a database listing only needs a server to talk to; master is the catalog the
+      // probe opens. A real comparison always carries the database the person picked.
+      database: s.db || (probe ? 'master' : ''),
       useWindowsAuth: s.auth === 'windows',
       userName: $(k + 'User').value.trim(),
       password: s.storedPass && !$(k + 'Pass').value ? STORED : $(k + 'Pass').value,
@@ -97,17 +100,19 @@
   }
 
   function clearErrors(k) {
-    ['Server', 'Auth', 'User', 'Pass', 'Db', 'Server2'].forEach((f) => { const el = $('err' + cap(k) + f); if (el) el.textContent = ''; });
+    ['Server', 'Auth', 'User', 'Pass', 'Db', 'Server2'].forEach((f) => { const el = $('err' + pre(k) + f); if (el) el.textContent = ''; });
     $('msg' + cap(k)).textContent = '';
   }
 
   function showError(k, field, error, exceptionName) {
     const map = { server: 'Server', password: 'Pass', auth: 'Auth', user: 'User', database: 'Db' };
-    const el = $('err' + cap(k) + (map[field] || 'Server'));
+    const el = $('err' + pre(k) + (map[field] || 'Server'));
+    const reason = (error && error.message) ? error.message
+      : 'The connection failed and the server gave no reason' + (exceptionName ? ' (' + exceptionName + ')' : '') + '.';
     if (!el) return;
     el.innerHTML = '';
-    el.appendChild(document.createTextNode(error.message));
-    if (error.serverMessage && error.serverMessage !== error.message) {
+    el.appendChild(document.createTextNode(reason));
+    if (error && error.serverMessage && error.serverMessage !== error.message) {
       const d = document.createElement('span');
       d.className = 'srvmsg';
       d.textContent = error.serverMessage;
@@ -127,11 +132,12 @@
     btn.disabled = true;
     $('msg' + cap(k)).textContent = 'connecting...';
     try {
-      const r = await fetch('api/databases', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(readSide(k)) });
+      const r = await fetch('api/databases', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(readSide(k, true)) });
       const j = await r.json();
       if (!j.ok) {
         $('msg' + cap(k)).textContent = '';
-        showError(k, j.error.field, j.error, j.exception);
+        $('msg' + cap(k)).className = 'conn-msg bad';
+        showError(k, j.error && j.error.field, j.error, j.exception);
         return;
       }
       sides[k].dbs = j.databases || [];
@@ -180,14 +186,15 @@
     clearErrors(k);
     $('msg' + cap(k)).textContent = 'testing...';
     try {
-      const r = await fetch('api/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(readSide(k)) });
+      const r = await fetch('api/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(readSide(k, true)) });
       const j = await r.json();
       if (j.ok) {
         $('msg' + cap(k)).textContent = 'connected: ' + j.database + ' on SQL ' + j.version + ' (' + j.edition + ')';
         $('msg' + cap(k)).className = 'conn-msg ok';
         $('dot' + cap(k)).className = 'dot';
       } else {
-        $('msg' + cap(k)).textContent = 'connection failed';
+        // the reason itself goes under the field that caused it, once; this line only marks state
+        $('msg' + cap(k)).textContent = '';
         $('msg' + cap(k)).className = 'conn-msg bad';
         $('dot' + cap(k)).className = 'dot idle';
         showError(k, j.error.field, j.error, j.exception);

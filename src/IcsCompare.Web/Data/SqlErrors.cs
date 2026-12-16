@@ -47,6 +47,8 @@ public static class SqlErrors
             return new ConnectionError("server", "The certificate could not be verified. Turn on trust server certificate only if you know this server.", text);
         if (combined.Contains("login failed"))
             return new ConnectionError("password", "The user name or password is not correct.", text);
+        if (combined.Contains("network-related") || combined.Contains("could not open a connection") || combined.Contains("server was not found"))
+            return new ConnectionError("server", "The server could not be reached. Check the name, the instance and the port.", text);
         if (combined.Contains("timeout") || combined.Contains("timed out"))
             return new ConnectionError("server", "The server did not answer in time.", text);
 
