@@ -9,11 +9,13 @@ public sealed class CompareController : Controller
 {
     private readonly ComparisonJobs _jobs;
     private readonly CredentialStore _credentials;
+    private readonly IWebHostEnvironment _env;
 
-    public CompareController(ComparisonJobs jobs, CredentialStore credentials)
+    public CompareController(ComparisonJobs jobs, CredentialStore credentials, IWebHostEnvironment env)
     {
         _jobs = jobs;
         _credentials = credentials;
+        _env = env;
     }
 
     /// <summary>What the page may know about the remembered connection. The password itself never leaves the server.</summary>
@@ -130,6 +132,7 @@ public sealed class CompareController : Controller
         if (Environment.GetEnvironmentVariable("ICSCMPARE_DEMO") != "1") return NotFound();
         var (source, target) = DemoData.Build();
         var job = _jobs.Create(source.Server + " / " + source.Database, target.Server + " / " + target.Database);
+        job.IsDemo = true;
         job.Source = source;
         job.Target = target;
         job.Phase = "reading";
@@ -285,6 +288,130 @@ public sealed class CompareController : Controller
                 statements = script.Statements.Where(s => s.Group == g).Select(s => new { text = s.Text, objectName = s.ObjectName, kind = s.Kind, note = s.Note })
             }),
             all = string.Join("\n\n", SyncScript.Groups.SelectMany(g => script.Statements.Where(s => s.Group == g).Select(s => s.Text)))
+        });
+    }
+
+    // ---- sync stage -------------------------------------------------------------------------
+    public sealed record SyncExecuteRequest(ConnectionRequest? Target, int[]? Indices);
+
+    private (List<ScriptStatement> Ordered, SyncScript Script)? SyncFor(CompareJob? job)
+    {
+        if (job?.Result == null) return null;
+        var options = new ScriptOptions
+        {
+            IncludeDestructive = true,
+            TargetSupportsCreateOrAlter = (job.Target?.MajorVersion ?? 16) >= 13
+        };
+        var script = ScriptGenerator.Generate(job.Result, options);
+        var ordered = SyncScript.Groups
+            .SelectMany(g => script.Statements.Where(s => s.Group == g))
+            .ToList();
+        return (ordered, script);
+    }
+
+    [HttpGet("api/sync/{id}")]
+    public IActionResult Sync(string id)
+    {
+        var found = SyncFor(_jobs.Get(id));
+        if (found == null) return NotFound();
+        var (ordered, script) = found.Value;
+        return Json(new
+        {
+            count = ordered.Count,
+            destructive = ordered.Count(s => s.Destructive),
+            warnings = script.Warnings,
+            statements = ordered.Select((s, i) => new
+            {
+                index = i,
+                group = s.Group,
+                kind = s.Kind,
+                objectName = s.ObjectName,
+                destructive = s.Destructive,
+                note = s.Note,
+                text = s.Text
+            }),
+            all = SyncRunner.BuildScript(ordered, "-- Schema Compare sync script")
+        });
+    }
+
+    [HttpPost("api/sync/{id}/execute")]
+    public async Task<IActionResult> SyncExecute(string id, [FromBody] SyncExecuteRequest request)
+    {
+        var job = _jobs.Get(id);
+        var found = SyncFor(job);
+        if (found == null) return NotFound();
+        var (ordered, _) = found.Value;
+
+        var indices = (request.Indices ?? Array.Empty<int>()).Distinct().OrderBy(i => i).ToList();
+        if (indices.Count == 0)
+            return Json(new { ok = false, error = "Select at least one statement to run." });
+        if (indices.Any(i => i < 0 || i >= ordered.Count))
+            return Json(new { ok = false, error = "That statement is not part of this comparison." });
+
+        var chosen = indices.Select(i => (Index: i, Statement: ordered[i])).ToList();
+        var directory = SyncRunner.RollbackDirectory(_env.ContentRootPath);
+
+        if (job!.IsDemo)
+        {
+            // demo mode has no server to write to: the script file is real, the execution is not
+            var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
+            var text = SyncRunner.BuildScript(chosen.Select(c => c.Statement),
+                $"-- Schema Compare sync script (SAMPLE RUN, nothing was executed)\n-- target: {job.TargetLabel}\n-- statements: {chosen.Count}");
+            string path;
+            try
+            {
+                Directory.CreateDirectory(directory);
+                path = Path.Combine(directory, $"sync-{stamp}.sql");
+                await System.IO.File.WriteAllTextAsync(path, text);
+            }
+            catch (Exception ex)
+            {
+                return Json(new { ok = false, error = "The script could not be written to disk, so nothing was executed: " + ex.Message });
+            }
+            var rnd = new Random(7);
+            var outs = chosen.Select(c => new SyncStatementOutcome(
+                c.Index, c.Statement.Kind, c.Statement.ObjectName, true, false, rnd.Next(6, 90), null, null)).ToList();
+            return Json(new
+            {
+                ok = true,
+                simulated = true,
+                rollbackFile = path,
+                logFile = (string?)null,
+                elapsedMs = outs.Sum(o => o.ElapsedMs),
+                failedIndex = -1,
+                statements = outs,
+                error = (string?)null,
+                lineNumber = (int?)null,
+                serverMessage = (string?)null
+            });
+        }
+
+        if (request.Target == null)
+            return Json(new { ok = false, error = "The target connection is required to execute." });
+        var target = Resolve(request.Target);
+
+        SyncRunResult result;
+        try
+        {
+            result = await SyncRunner.ExecuteAsync(target, chosen, ordered, directory);
+        }
+        catch (Exception ex)
+        {
+            return Json(new { ok = false, error = ex.Message });
+        }
+
+        return Json(new
+        {
+            ok = result.Ok,
+            simulated = false,
+            rollbackFile = result.RollbackFile,
+            logFile = result.LogFile,
+            elapsedMs = result.ElapsedMs,
+            failedIndex = result.FailedIndex,
+            statements = result.Statements,
+            error = result.Error,
+            lineNumber = result.LineNumber,
+            serverMessage = result.ServerMessage
         });
     }
 

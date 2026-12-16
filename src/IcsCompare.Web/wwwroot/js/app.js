@@ -46,6 +46,8 @@
           p.value = '';
           p.placeholder = 'saved password in use';
           p.dataset.stored = '1';
+          const chip = $('stored' + cap(k));
+          if (chip) chip.classList.remove('hide');
         }
       }
     } catch { /* the page still works without it */ }
@@ -57,12 +59,21 @@
     const s = sides[k];
     $(k + 'Server').addEventListener('input', (e) => { s.server = e.target.value; s.dbs = []; s.db = ''; refreshPicked(k); updateCompareState(); });
     $(k + 'User').addEventListener('input', (e) => { s.user = e.target.value; });
-    $(k + 'Pass').addEventListener('input', (e) => { s.pass = e.target.value; s.storedPass = false; delete e.target.dataset.stored; e.target.placeholder = ''; });
+    $(k + 'Pass').addEventListener('input', (e) => {
+      s.pass = e.target.value; s.storedPass = false; delete e.target.dataset.stored; e.target.placeholder = '';
+      const chip = $('stored' + cap(k)); if (chip) chip.classList.add('hide');
+    });
     $(k + 'AuthPick').addEventListener('click', (e) => {
       const b = e.target.closest('[data-auth]');
       if (b) { setAuth(k, b.dataset.auth); s.dbs = []; s.db = ''; refreshPicked(k); }
     });
     $('load' + cap(k)).addEventListener('click', () => loadDatabases(k));
+    const chg = $('chg' + cap(k));
+    if (chg) chg.addEventListener('click', () => {
+      const open = $('card' + cap(k)).classList.toggle('open');
+      // changing the database must not cost the comparison that is already on screen
+      if (open) { $('form' + cap(k)).classList.remove('hide'); $('prog' + cap(k)).classList.add('hide'); }
+    });
     $('test' + cap(k)).addEventListener('click', () => test(k));
     $(k === 'src' ? 'dbFilterSource' : 'dbFilterTarget').addEventListener('input', (e) => renderDbList(k, e.target.value));
     $('sys' + cap(k)).addEventListener('change', () => { if (sides[k].dbs.length) loadDatabases(k); });
@@ -94,7 +105,7 @@
       password: s.storedPass && !$(k + 'Pass').value ? STORED : $(k + 'Pass').value,
       trustServerCertificate: true,
       encrypt: true,
-      remember: true,
+      remember: $('remember' + cap(k)) ? $('remember' + cap(k)).checked : true,
       includeSystem: $('sys' + cap(k)).checked
     };
   }
@@ -174,6 +185,8 @@
     const el = $('picked' + cap(k));
     const s = sides[k];
     el.textContent = s.db ? s.server + ' / ' + s.db : 'No database selected';
+    const cdb = $('cdb' + cap(k));
+    if (cdb) cdb.textContent = s.db ? s.server + ' / ' + s.db : 'no database yet';
     el.classList.toggle('has', !!s.db);
     updateCompareState();
   }
@@ -271,6 +284,8 @@
     const s = await r.json();
     document.querySelector('.conns').classList.add('compact');
     $('summary').classList.remove('hide');
+    $('viewTabs').classList.remove('hide');
+    syncState.loaded = false;
     $('cSame').textContent = fmt(s.counts.same);
     $('cDiff').textContent = fmt(s.counts.different);
     $('cSrc').textContent = fmt(s.counts.onlySource);
@@ -436,6 +451,116 @@
     URL.revokeObjectURL(a.href);
   });
 
+  // sync stage ------------------------------------------------------------------------------
+  const syncState = { items: [], selected: new Set(), loaded: false };
+
+  function showView(v) {
+    [...$('viewTabs').children].forEach((b) => b.classList.toggle('on', b.dataset.view === v));
+    $('syncView').classList.toggle('hide', v !== 'sync');
+    document.querySelector('.work').classList.toggle('hide', v === 'sync');
+    if (v === 'sync' && !syncState.loaded) loadSync();
+  }
+  $('viewTabs').addEventListener('click', (e) => {
+    const b = e.target.closest('[data-view]');
+    if (b) showView(b.dataset.view);
+  });
+
+  async function loadSync() {
+    if (!state.jobId) return;
+    const r = await fetch('api/sync/' + state.jobId);
+    if (!r.ok) return;
+    const j = await r.json();
+    syncState.items = j.statements || [];
+    // destructive statements start unchecked: he has to tick them himself
+    syncState.selected = new Set(syncState.items.filter((s) => !s.destructive).map((s) => s.index));
+    syncState.loaded = true;
+    renderSyncList();
+  }
+
+  function renderSyncList() {
+    const items = syncState.items;
+    $('syncList').innerHTML = items.length ? items.map((s) =>
+      '<label class="srow ' + (syncState.selected.has(s.index) ? 'on ' : '') + (s.destructive ? 'dest' : '') + '">' +
+      '<input type="checkbox" data-i="' + s.index + '"' + (syncState.selected.has(s.index) ? ' checked' : '') + '>' +
+      '<span class="lbl"><span class="nm">' + esc(s.objectName) + '</span><span class="kd">' + esc(s.kind) + ' &middot; ' + esc(s.group) + '</span></span>' +
+      '<span class="flag ' + (s.destructive ? '' : 'add') + '">' + (s.destructive ? 'destructive' : 'additive') + '</span></label>').join('')
+      : '<div class="empty" style="border:0;background:transparent"><b>Nothing to sync</b><span>The two databases already match.</span></div>';
+    [...$('syncList').querySelectorAll('input')].forEach((el) => el.addEventListener('change', () => {
+      const i = +el.dataset.i;
+      if (el.checked) syncState.selected.add(i); else syncState.selected.delete(i);
+      renderSyncList();
+    }));
+    renderSyncScript();
+  }
+
+  function renderSyncScript() {
+    const chosen = syncState.items.filter((s) => syncState.selected.has(s.index));
+    const dest = chosen.filter((s) => s.destructive).length;
+    $('syncCounts').innerHTML = '<b>' + chosen.length + '</b> of <b>' + syncState.items.length +
+      '</b> statements selected &middot; ' + dest + ' destructive';
+    $('syncExecute').disabled = chosen.length === 0;
+    $('syncScript').textContent = chosen.length
+      ? '-- Schema Compare sync script\n-- target only\n\n' + chosen.map((s) =>
+          '-- ' + s.kind + ': ' + s.objectName + (s.destructive ? '  [destructive]' : '') + '\n' +
+          s.text.replace(/^\s*GO\s*;?\s*$/gim, '').trim() + '\nGO').join('\n\n')
+      : '-- nothing selected';
+  }
+
+  $('syncCopy').addEventListener('click', async () => {
+    try { await navigator.clipboard.writeText($('syncScript').textContent); $('syncCopy').textContent = 'Copied'; setTimeout(() => $('syncCopy').textContent = 'Copy', 1200); } catch { }
+  });
+  $('syncDownload').addEventListener('click', () => {
+    const blob = new Blob([$('syncScript').textContent], { type: 'text/plain;charset=utf-8' });
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(blob);
+    a.download = 'sync-script.sql';
+    a.click();
+    URL.revokeObjectURL(a.href);
+  });
+
+  $('syncExecute').addEventListener('click', async () => {
+    const indices = [...syncState.selected].sort((a, b) => a - b);
+    if (!indices.length) return;
+    $('syncExecute').disabled = true;
+    $('syncResult').classList.remove('hide');
+    $('syncResult').innerHTML = '<div class="rh">Running ' + indices.length + ' statements in one transaction&hellip;</div>';
+    try {
+      const r = await fetch('api/sync/' + state.jobId + '/execute', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ indices, target: readSide('tgt') })
+      });
+      const j = await r.json();
+      renderSyncResult(j);
+      if (j.ok && !j.simulated && sides.src.db && sides.tgt.db) $('compareBtn').click();
+    } catch (e) {
+      $('syncResult').innerHTML = '<div class="rh"><span class="bad">The run could not start</span></div><div class="paths">' + esc(String(e)) + '</div>';
+    } finally {
+      $('syncExecute').disabled = syncState.selected.size === 0;
+    }
+  });
+
+  function renderSyncResult(j) {
+    const el = $('syncResult');
+    el.classList.remove('hide');
+    if (!j.statements) {
+      el.innerHTML = '<div class="rh"><span class="bad">Not executed</span></div><div class="paths">' + esc(j.error || 'The server gave no reason.') + '</div>';
+      return;
+    }
+    const ok = !!j.ok;
+    const head = ok
+      ? '<div class="rh"><span class="good">Committed</span><span style="color:var(--muted);font-weight:400">' + (j.statements.length) + ' statements in ' + (j.elapsedMs || 0) + ' ms' + (j.simulated ? ' · sample run, nothing was executed' : '') + '</span></div>'
+      : '<div class="rh"><span class="bad">Rolled back</span><span style="color:var(--muted);font-weight:400">statement ' + ((j.failedIndex ?? 0) + 1) + ' failed after ' + (j.elapsedMs || 0) + ' ms</span></div>';
+    const err = (!ok && j.error)
+      ? '<div class="paths" style="color:var(--bad)">' + esc(j.error) + (j.lineNumber ? ' (line ' + j.lineNumber + ')' : '') + '</div>'
+      : '';
+    const rows = (j.statements || []).map((s) =>
+      '<div class="rrow"><span class="' + (s.skipped ? 'sk' : s.ok ? 'ok' : 'ko') + '">' + (s.skipped ? '&ndash;' : s.ok ? '&#10003;' : '&#10005;') + '</span>' +
+      '<span>' + esc(s.kind) + ' ' + esc(s.objectName) + '</span><span class="ms">' + (s.elapsedMs || 0) + ' ms</span></div>').join('');
+    const paths = '<div class="paths">rollback script: ' + esc(j.rollbackFile || 'not written') +
+      (j.logFile ? '<br>execution log: ' + esc(j.logFile) : '') + '</div>';
+    el.innerHTML = head + err + rows + paths;
+  }
+
   async function startDemo(kind) {
     $('sampleTag').classList.remove('hide');
     const r = await fetch('api/demo' + (kind === 'midread' ? '?freeze=true' : ''), { method: 'POST' });
@@ -451,6 +576,10 @@
     }
     paintProgress(await (await fetch('api/progress/' + state.jobId)).json());
     await loadSummary();
+    // demo picks so the persistent database switcher has something to show (SAMPLE DATA)
+    sides.src.server = 'SRV-ERP01\\MAIN'; sides.src.db = 'erp_prod';
+    sides.tgt.server = 'SRV-ERP01\\MAIN'; sides.tgt.db = 'erp_staging';
+    refreshPicked('src'); refreshPicked('tgt');
     state.kind = 'Procedure'; await loadObjects();
     const row = [...$('rows').querySelectorAll('.row')].find((el) => el.textContent.includes('SP_ISSUE_SAVE'));
     if (row) await select(row.dataset.key, row);

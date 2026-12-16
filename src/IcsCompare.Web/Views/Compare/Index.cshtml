@@ -17,6 +17,8 @@
                 <span class="conn-state">where the truth is</span>
                 <span class="dot idle" id="dotSource"></span>
                 <span class="conn-state" id="stateSource">not connected</span>
+                <span class="cdb" id="cdbSource">no database</span>
+                <button type="button" class="btn small ghost chg" id="chgSource">Change</button>
             </div>
 
             <div class="conn-form" id="formSource">
@@ -34,7 +36,9 @@
                     <span class="err" id="errSrcAuth"></span>
                 </div>
                 <div class="field" id="srcUserField"><label for="srcUser">User</label><input id="srcUser" autocomplete="off" spellcheck="false" /><span class="err" id="errSrcUser"></span></div>
-                <div class="field" id="srcPassField"><label for="srcPass">Password</label><input id="srcPass" type="password" autocomplete="off" /><span class="err" id="errSrcPass"></span></div>
+                <div class="field" id="srcPassField"><label for="srcPass">Password</label><input id="srcPass" type="password" autocomplete="off" />
+                        <div class="passrow"><label class="systoggle"><input type="checkbox" id="rememberSource" checked /> Save this password on this machine</label><span class="fromstore hide" id="storedSource">using the saved password</span></div>
+                        <span class="err" id="errSrcPass"></span></div>
                 <div class="field">
                     <div class="loadrow">
                         <button class="btn" id="loadSource">Load databases</button>
@@ -68,6 +72,8 @@
                 <span class="conn-state">where it should match</span>
                 <span class="dot idle" id="dotTarget"></span>
                 <span class="conn-state" id="stateTarget">not connected</span>
+                <span class="cdb" id="cdbTarget">no database</span>
+                <button type="button" class="btn small ghost chg" id="chgTarget">Change</button>
             </div>
 
             <div class="conn-form" id="formTarget">
@@ -85,7 +91,9 @@
                     <span class="err" id="errTgtAuth"></span>
                 </div>
                 <div class="field" id="tgtUserField"><label for="tgtUser">User</label><input id="tgtUser" autocomplete="off" spellcheck="false" /><span class="err" id="errTgtUser"></span></div>
-                <div class="field" id="tgtPassField"><label for="tgtPass">Password</label><input id="tgtPass" type="password" autocomplete="off" /><span class="err" id="errTgtPass"></span></div>
+                <div class="field" id="tgtPassField"><label for="tgtPass">Password</label><input id="tgtPass" type="password" autocomplete="off" />
+                        <div class="passrow"><label class="systoggle"><input type="checkbox" id="rememberTarget" checked /> Save this password on this machine</label><span class="fromstore hide" id="storedTarget">using the saved password</span></div>
+                        <span class="err" id="errTgtPass"></span></div>
                 <div class="field">
                     <div class="loadrow">
                         <button class="btn" id="loadTarget">Load databases</button>
@@ -119,7 +127,7 @@
         <button class="btn" id="testBoth">Test both</button>
         <button class="btn ghost hide" id="resetBtn">Reset</button>
         <span class="chip-schema">Reads schema only</span>
-        <span class="crednote" id="credNote" style="margin:0;padding:0;flex:1;min-width:220px">The password is remembered on this machine, encrypted with ASP.NET Core Data Protection. It is never stored in plain text, never logged, and never sent back to this page.</span>
+        <span class="crednote" id="credNote" style="margin:0;padding:0;flex:1;min-width:220px">The password is remembered on this machine, encrypted with ASP.NET Core Data Protection. It is never stored in plain text, never logged, and never sent back to this page. Running a sync writes to the target database only, and only when you press Execute.</span>
     </div>
 
     <section class="summary hide" id="summary">
@@ -129,6 +137,28 @@
         <div class="sum-cell" data-status="onlytarget"><span class="n" id="cTgt">0</span><span class="k">Only in target</span></div>
         <div class="sum-cell" data-status="failed"><span class="n" id="cFail">0</span><span class="k">Failed</span></div>
         <div class="sum-cell"><span class="n" id="cTotal">0</span><span class="k">objects</span></div>
+    </section>
+
+    <div class="viewtabs hide" id="viewTabs">
+        <button type="button" class="vt on" data-view="objects">Objects</button>
+        <button type="button" class="vt" data-view="sync">Sync script</button>
+    </div>
+
+    <section class="syncview hide" id="syncView">
+        <div class="sync-h">
+            <h3>Sync script</h3>
+            <span class="sync-counts" id="syncCounts">0 statements</span>
+            <span class="grow"></span>
+            <button class="btn small" id="syncCopy">Copy</button>
+            <button class="btn small" id="syncDownload">Download .sql</button>
+            <button class="btn primary" id="syncExecute" disabled>Execute on target</button>
+        </div>
+        <div class="sync-result hide" id="syncResult"></div>
+        <div class="sync-body">
+            <div class="sync-list" id="syncList"></div>
+            <div class="sync-pane"><pre id="syncScript"></pre></div>
+        </div>
+        <div class="sync-note">Execution writes to the target database only, and only when you press Execute. The source database is never written to. Every statement is one this comparison generated.</div>
     </section>
 
     <main class="work">

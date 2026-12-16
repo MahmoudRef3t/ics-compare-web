@@ -184,6 +184,72 @@ Check(finalDiffs.Count == 0,
         ? "after the script the second compare is clean"
         : "after the script the compare is still not clean: " + string.Join("; ", finalDiffs.Take(10).Select(Describe)));
 
+// ---- sync stage: the executor applies a generated script, in one transaction ----------------
+var syncDb = "CompareSyncTarget";
+CreateDatabase(masterCs, syncDb);
+RunScript(WithDatabase(masterCs, syncDb), Path.Combine(root, "tests/sql/fixture-target.sql"), failures);
+RunScript(WithDatabase(masterCs, syncDb), Path.Combine(root, "tests/sql/fixture-bulk.sql"), failures);
+var syncCs = WithDatabase(masterCs, syncDb);
+var syncTargetRequest = RequestFor(masterCs, syncDb);
+var syncDir = Path.Combine(Path.GetTempPath(), "ics-sync-" + Guid.NewGuid().ToString("N")[..8]);
+
+var beforeSync = await new SchemaReader(new ReadOptions { BatchSize = 100, MaxParallel = 4 })
+    .ReadAsync(syncCs, "target", null, CancellationToken.None);
+var syncCompare = SchemaComparer.Compare(source, beforeSync);
+var syncScript = ScriptGenerator.Generate(syncCompare, new ScriptOptions
+{
+    IncludeDestructive = true,
+    TargetSupportsCreateOrAlter = target.MajorVersion >= 13
+});
+var syncOrdered = SyncScript.Groups.SelectMany(g => syncScript.Statements.Where(x => x.Group == g)).ToList();
+var syncChosen = syncOrdered.Select((x, i) => (Index: i, Statement: x)).ToList();
+Console.WriteLine($"sync: {syncOrdered.Count} statements, {syncOrdered.Count(x => x.Destructive)} destructive");
+
+var syncRun = await SyncRunner.ExecuteAsync(syncTargetRequest, syncChosen, syncOrdered, syncDir);
+Check(syncRun.Ok, syncRun.Ok ? "the sync executor committed every statement" : "the sync executor failed: " + syncRun.Error);
+Check(syncRun.RollbackFile != null && File.Exists(syncRun.RollbackFile),
+    "the script was written to the rollback folder before it ran");
+Check(syncRun.Statements.Count(x => x.Ok) == syncOrdered.Count, "every selected statement reports success");
+
+var afterSync = await new SchemaReader(new ReadOptions { BatchSize = 100, MaxParallel = 4 })
+    .ReadAsync(syncCs, "target", null, CancellationToken.None);
+var afterSyncDiffs = SchemaComparer.Compare(source, afterSync).Objects
+    .Where(o => o.Status != DiffStatus.Same).ToList();
+Check(afterSyncDiffs.Count == 0, afterSyncDiffs.Count == 0
+    ? "after the executor ran, the target matches the source"
+    : "after the executor ran, differences remain: " + string.Join("; ", afterSyncDiffs.Take(8).Select(Describe)));
+
+// rollback: the first statement is inside the transaction, the second fails, nothing may stick
+var probeTable = "SYNC_ROLLBACK_PROBE";
+var createProbe = new ScriptStatement
+{
+    Group = "Create", Kind = "Table", ObjectName = "dbo." + probeTable,
+    Text = $"CREATE TABLE [dbo].[{probeTable}] ([ID] INT NOT NULL);"
+};
+var brokenProbe = new ScriptStatement
+{
+    Group = "Create", Kind = "Table", ObjectName = "dbo." + probeTable,
+    Text = $"CREATE TABLE [dbo].[{probeTable}] ([ID] INT NOT NULL);"
+};
+var rollbackRun = await SyncRunner.ExecuteAsync(syncTargetRequest,
+    new List<(int, ScriptStatement)> { (0, createProbe), (1, brokenProbe) },
+    new List<ScriptStatement> { createProbe, brokenProbe }, syncDir);
+Check(!rollbackRun.Ok, "a failing statement fails the run");
+Check(rollbackRun.FailedIndex == 1, "the failing statement is named (" + rollbackRun.FailedIndex + ")");
+Check(rollbackRun.Statements.Any(x => x.Index == 1 && !x.Ok && !x.Skipped), "the failure carries its own message");
+Check(Scalar(masterCs, $"SELECT COUNT(*) FROM [{syncDb}].sys.tables WHERE name = '{probeTable}'") == 0,
+    "the transaction rolled back: the table created by the first statement is gone");
+
+var rejected = false;
+try
+{
+    await SyncRunner.ExecuteAsync(syncTargetRequest,
+        new List<(int, ScriptStatement)> { (0, new ScriptStatement { Group = "Create", Kind = "Table", ObjectName = "x", Text = "DROP TABLE [dbo].[SYNC_ROLLBACK_PROBE]" }) },
+        new List<ScriptStatement> { createProbe }, syncDir);
+}
+catch (InvalidOperationException) { rejected = true; }
+Check(rejected, "a statement that the comparison did not generate is refused");
+
 var report = BuildReport();
 Console.WriteLine();
 Console.WriteLine(report);
@@ -293,6 +359,21 @@ static string FindRoot()
     var dir = new DirectoryInfo(AppContext.BaseDirectory);
     while (dir != null && !Directory.Exists(Path.Combine(dir.FullName, "tests/sql"))) dir = dir.Parent;
     return dir?.FullName ?? throw new InvalidOperationException("Repository root not found.");
+}
+
+static ConnectionRequest RequestFor(string cs, string database)
+{
+    var b = new SqlConnectionStringBuilder(cs) { InitialCatalog = database };
+    return new ConnectionRequest
+    {
+        Server = b.DataSource,
+        Database = database,
+        UserName = b.UserID ?? "",
+        Password = b.Password ?? "",
+        UseWindowsAuth = b.IntegratedSecurity,
+        TrustServerCertificate = b.TrustServerCertificate,
+        Encrypt = false
+    };
 }
 
 static void CreateDatabase(string masterCs, string name)

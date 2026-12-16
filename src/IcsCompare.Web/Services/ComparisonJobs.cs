@@ -26,6 +26,7 @@ public sealed class CompareJob
     public DatabaseSnapshot? Target;
     public ComparisonResult? Result;
     public long ReadMs, CompareMs;
+    public bool IsDemo;
     public bool Done => Phase is "done" or "error";
 }
 
