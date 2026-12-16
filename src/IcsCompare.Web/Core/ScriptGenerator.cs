@@ -1,0 +1,344 @@
+using System.Text;
+using System.Text.RegularExpressions;
+
+namespace IcsCompare.Web.Core;
+
+public sealed class ScriptOptions
+{
+    public bool IncludeDestructive { get; set; }
+    public bool TargetSupportsCreateOrAlter { get; set; } = true;
+    public HashSet<string>? OnlyKeys { get; set; }
+}
+
+public sealed class ScriptStatement
+{
+    public required string Group { get; init; }
+    public required string ObjectName { get; init; }
+    public required string Kind { get; init; }
+    public required string Text { get; init; }
+    public bool Destructive { get; init; }
+    public string? Note { get; init; }
+}
+
+public sealed class SyncScript
+{
+    public List<ScriptStatement> Statements { get; } = new();
+    public List<ScriptStatement> DestructiveExcluded { get; } = new();
+    public List<string> Warnings { get; } = new();
+    public int Count => Statements.Count;
+    public static readonly string[] Groups = { "Drop", "Create", "Alter", "Index and keys", "Permissions" };
+}
+
+public static class ScriptGenerator
+{
+    public static SyncScript Generate(ComparisonResult result, ScriptOptions options)
+    {
+        var script = new SyncScript();
+        var diffs = result.Objects
+            .Where(d => d.Status != DiffStatus.Same)
+            .Where(d => options.OnlyKeys == null || options.OnlyKeys.Contains(d.Key))
+            .OrderBy(d => SchemaComparer.KindOrder(d.Kind))
+            .ThenBy(d => d.Schema, StringComparer.OrdinalIgnoreCase)
+            .ThenBy(d => d.Name, StringComparer.OrdinalIgnoreCase)
+            .ToList();
+
+        foreach (var d in diffs)
+        {
+            switch (d.Kind)
+            {
+                case ObjectKind.Permission: AddPermission(script, d, options); break;
+                case ObjectKind.Table: AddTable(script, d, result, options); break;
+                case ObjectKind.Sequence: AddSequence(script, d, options); break;
+                case ObjectKind.Synonym: AddSynonym(script, d, options); break;
+                default: AddCodeObject(script, d, options); break;
+            }
+        }
+        return script;
+    }
+
+    private static void Add(SyncScript script, ScriptStatement st, ScriptOptions options)
+    {
+        if (st.Destructive && !options.IncludeDestructive) script.DestructiveExcluded.Add(st);
+        else script.Statements.Add(st);
+    }
+
+    private static string Quote(string identifier) => "[" + identifier.Replace("]", "]]") + "]";
+    private static string Q(string schema, string name) => Quote(schema) + "." + Quote(name);
+
+    private static string KindWord(ObjectKind k) => k switch
+    {
+        ObjectKind.View => "VIEW",
+        ObjectKind.Function => "FUNCTION",
+        ObjectKind.Trigger => "TRIGGER",
+        _ => "PROCEDURE"
+    };
+
+    private static void AddCodeObject(SyncScript script, ObjectDiff d, ScriptOptions options)
+    {
+        var word = KindWord(d.Kind);
+        var name = Q(d.Schema, d.Name);
+
+        if (d.Status == DiffStatus.OnlyInTarget)
+        {
+            Add(script, new ScriptStatement
+            {
+                Group = "Drop", ObjectName = d.DisplayName, Kind = word,
+                Text = $"DROP {word} {name};\nGO", Destructive = true, Note = "exists only in the target"
+            }, options);
+            return;
+        }
+
+        var definition = d.Facets.FirstOrDefault(f => f.Name == "definition")?.SourceText;
+        if (definition == null)
+        {
+            script.Warnings.Add(d.DisplayName + ": no source definition available, skipped");
+            return;
+        }
+
+        Add(script, new ScriptStatement
+        {
+            Group = d.Status == DiffStatus.OnlyInSource ? "Create" : "Alter",
+            ObjectName = d.DisplayName,
+            Kind = word,
+            Text = RewriteHeader(definition, word, options.TargetSupportsCreateOrAlter) + "\nGO"
+        }, options);
+    }
+
+    private static string RewriteHeader(string definition, string kind, bool createOrAlter)
+    {
+        var text = definition.TrimStart();
+        var match = Regex.Match(text, @"^\s*CREATE\s+(OR\s+ALTER\s+)?(PROC(EDURE)?|VIEW|FUNCTION|TRIGGER)\b", RegexOptions.IgnoreCase);
+        if (!match.Success) return "-- WARNING: header not recognised, review before running\n" + text;
+        var head = createOrAlter ? "CREATE OR ALTER " + kind : "CREATE " + kind;
+        return head + text[match.Length..];
+    }
+
+    private static void AddTable(SyncScript script, ObjectDiff d, ComparisonResult result, ScriptOptions options)
+    {
+        var table = Q(d.Schema, d.Name);
+
+        if (d.Status == DiffStatus.OnlyInTarget)
+        {
+            Add(script, new ScriptStatement
+            {
+                Group = "Drop", ObjectName = d.DisplayName, Kind = "TABLE",
+                Text = $"DROP TABLE {table};\nGO", Destructive = true, Note = "table exists only in the target"
+            }, options);
+            return;
+        }
+
+        if (d.Status == DiffStatus.OnlyInSource)
+        {
+            var source = result.Source.Objects[d.Key];
+            var columns = source.Facets
+                .Where(f => f.Key.StartsWith("column:", StringComparison.OrdinalIgnoreCase))
+                .OrderBy(f => int.TryParse(f.Value.Split('|')[0], out var n) ? n : 0)
+                .Select(f => "    " + Quote(f.Key["column:".Length..]) + " " + StripOrder(f.Value))
+                .ToList();
+            var text = $"CREATE TABLE {table} (\n{string.Join(",\n", columns)}\n);\nGO";
+            Add(script, new ScriptStatement
+            {
+                Group = "Create", ObjectName = d.DisplayName, Kind = "TABLE", Text = text,
+                Note = "columns only; keys and indexes follow in their own group"
+            }, options);
+            return;
+        }
+
+        foreach (var f in d.Facets)
+        {
+            if (f.Name == "definition") continue;
+            var (prefix, name) = Split(f.Name);
+            var col = Quote(name);
+            switch (prefix)
+            {
+                case "column":
+                    if (f.Status == FacetStatus.Added)
+                        Add(script, new ScriptStatement
+                        {
+                            Group = "Alter", ObjectName = d.DisplayName, Kind = "COLUMN",
+                            Text = $"ALTER TABLE {table} ADD {col} {StripOrder(f.SourceText!)};\nGO"
+                        }, options);
+                    else if (f.Status == FacetStatus.Removed)
+                        Add(script, new ScriptStatement
+                        {
+                            Group = "Alter", ObjectName = d.DisplayName, Kind = "COLUMN",
+                            Text = $"ALTER TABLE {table} DROP COLUMN {col};\nGO",
+                            Destructive = true, Note = "the column and its data are removed from the target"
+                        }, options);
+                    else if (f.Status == FacetStatus.Changed)
+                    {
+                        if (Contains(f.SourceText, "IDENTITY") || Contains(f.TargetText, "IDENTITY"))
+                        {
+                            script.Warnings.Add(d.DisplayName + "." + name +
+                                ": identity column changed, which ALTER COLUMN cannot do; review by hand");
+                            continue;
+                        }
+                        var narrowing = IsNarrowing(StripOrder(f.TargetText!), StripOrder(f.SourceText!));
+                        Add(script, new ScriptStatement
+                        {
+                            Group = "Alter", ObjectName = d.DisplayName, Kind = "COLUMN",
+                            Text = $"ALTER TABLE {table} ALTER COLUMN {col} {StripOrder(f.SourceText!)};\nGO",
+                            Destructive = narrowing,
+                            Note = narrowing ? "narrower type: data may be truncated or the statement may fail" : null
+                        }, options);
+                    }
+                    break;
+
+                case "index":
+                    if (f.Status is FacetStatus.Added or FacetStatus.Changed)
+                    {
+                        if (f.Status == FacetStatus.Changed)
+                            Add(script, new ScriptStatement
+                            {
+                                Group = "Index and keys", ObjectName = d.DisplayName, Kind = "INDEX",
+                                Text = $"DROP INDEX {col} ON {table};\nGO"
+                            }, options);
+                        Add(script, new ScriptStatement
+                        {
+                            Group = "Index and keys", ObjectName = d.DisplayName, Kind = "INDEX",
+                            Text = $"CREATE {f.SourceText} ON {table};\nGO"
+                        }, options);
+                    }
+                    else if (f.Status == FacetStatus.Removed)
+                        Add(script, new ScriptStatement
+                        {
+                            Group = "Index and keys", ObjectName = d.DisplayName, Kind = "INDEX",
+                            Text = $"DROP INDEX {col} ON {table};\nGO"
+                        }, options);
+                    break;
+
+                default:
+                    var constraintType = prefix.ToUpperInvariant() switch
+                    {
+                        "PK" => "PRIMARY KEY", "UQ" => "UNIQUE", "FK" => "FOREIGN KEY",
+                        "CHECK" => "CHECK", _ => "DEFAULT"
+                    };
+                    if (f.Status is FacetStatus.Added or FacetStatus.Changed)
+                    {
+                        if (f.Status == FacetStatus.Changed)
+                            Add(script, new ScriptStatement
+                            {
+                                Group = "Index and keys", ObjectName = d.DisplayName, Kind = constraintType,
+                                Text = $"ALTER TABLE {table} DROP CONSTRAINT {col};\nGO"
+                            }, options);
+                        Add(script, new ScriptStatement
+                        {
+                            Group = "Index and keys", ObjectName = d.DisplayName, Kind = constraintType,
+                            Text = $"ALTER TABLE {table} ADD CONSTRAINT {col} {f.SourceText};\nGO"
+                        }, options);
+                    }
+                    else if (f.Status == FacetStatus.Removed)
+                        Add(script, new ScriptStatement
+                        {
+                            Group = "Index and keys", ObjectName = d.DisplayName, Kind = constraintType,
+                            Text = $"ALTER TABLE {table} DROP CONSTRAINT {col};\nGO"
+                        }, options);
+                    break;
+            }
+        }
+    }
+
+    private static void AddSequence(SyncScript script, ObjectDiff d, ScriptOptions options)
+    {
+        var name = Q(d.Schema, d.Name);
+        var body = FacetText(d, "definition");
+        if (d.Status == DiffStatus.OnlyInTarget)
+        {
+            Add(script, new ScriptStatement
+            {
+                Group = "Drop", ObjectName = d.DisplayName, Kind = "SEQUENCE",
+                Text = $"DROP SEQUENCE {name};\nGO", Destructive = true, Note = "exists only in the target"
+            }, options);
+        }
+        else if (body != null)
+        {
+            Add(script, new ScriptStatement
+            {
+                Group = d.Status == DiffStatus.OnlyInSource ? "Create" : "Alter",
+                ObjectName = d.DisplayName, Kind = "SEQUENCE", Text = body + "\nGO"
+            }, options);
+        }
+    }
+
+    private static void AddSynonym(SyncScript script, ObjectDiff d, ScriptOptions options)
+    {
+        var name = Q(d.Schema, d.Name);
+        if (d.Status == DiffStatus.OnlyInTarget)
+        {
+            Add(script, new ScriptStatement
+            {
+                Group = "Drop", ObjectName = d.DisplayName, Kind = "SYNONYM",
+                Text = $"DROP SYNONYM {name};\nGO", Destructive = true, Note = "exists only in the target"
+            }, options);
+            return;
+        }
+        var target = FacetText(d, "definition");
+        if (target == null) return;
+        Add(script, new ScriptStatement
+        {
+            Group = d.Status == DiffStatus.OnlyInSource ? "Create" : "Alter",
+            ObjectName = d.DisplayName, Kind = "SYNONYM",
+            Text = $"DROP SYNONYM IF EXISTS {name};\nGO\nCREATE SYNONYM {name} FOR {target};\nGO"
+        }, options);
+    }
+
+    private static void AddPermission(SyncScript script, ObjectDiff d, ScriptOptions options)
+    {
+        if (d.Status == DiffStatus.OnlyInTarget)
+        {
+            Add(script, new ScriptStatement
+            {
+                Group = "Permissions", ObjectName = d.DisplayName, Kind = "PERMISSION",
+                Text = $"REVOKE {d.Name};\nGO", Destructive = true, Note = "permission exists only on the target"
+            }, options);
+            return;
+        }
+        var text = FacetText(d, "definition");
+        if (text == null) return;
+        Add(script, new ScriptStatement
+        {
+            Group = "Permissions", ObjectName = d.DisplayName, Kind = "PERMISSION", Text = text + "\nGO"
+        }, options);
+    }
+
+    private static string? FacetText(ObjectDiff d, string name) => d.Facets.FirstOrDefault(f => f.Name == name)?.SourceText;
+
+    private static (string Prefix, string Name) Split(string facet)
+    {
+        int i = facet.IndexOf(':');
+        return i < 0 ? ("", facet) : (facet[..i].ToLowerInvariant(), facet[(i + 1)..]);
+    }
+
+    private static bool Contains(string? s, string v) => s != null && s.Contains(v, StringComparison.OrdinalIgnoreCase);
+
+    private static string StripOrder(string facetText)
+    {
+        int i = facetText.IndexOf('|');
+        return i < 0 ? facetText : facetText[(i + 1)..];
+    }
+
+    private static bool IsNarrowing(string oldType, string newType)
+    {
+        var a = ParseType(oldType);
+        var b = ParseType(newType);
+        if (a == null || b == null) return false;
+        if (a.Value.Base != b.Value.Base)
+        {
+            var rank = new[] { "tinyint", "smallint", "int", "bigint" };
+            int ra = Array.IndexOf(rank, a.Value.Base), rb = Array.IndexOf(rank, b.Value.Base);
+            if (ra >= 0 && rb >= 0) return rb < ra;
+            return false;
+        }
+        return b.Value.Length < a.Value.Length || b.Value.Scale < a.Value.Scale;
+    }
+
+    private static (string Base, int Length, int Scale)? ParseType(string type)
+    {
+        var m = Regex.Match(type, @"^\s*([a-zA-Z]+)\s*(?:\(\s*(\d+)\s*(?:,\s*(\d+)\s*)?\))?");
+        if (!m.Success) return null;
+        var b = m.Groups[1].Value.ToLowerInvariant();
+        int len = m.Groups[2].Success ? int.Parse(m.Groups[2].Value) : 0;
+        int scale = m.Groups[3].Success ? int.Parse(m.Groups[3].Value) : 0;
+        return (b, len, scale);
+    }
+}
