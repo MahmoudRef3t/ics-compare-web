@@ -133,7 +133,9 @@ BEGIN
     RETURN @@ROWCOUNT;
 END
 GO
+GO
 -- differs from the target only in whitespace: must be reported as the same object
+GO
 CREATE PROCEDURE dbo.SP_WS_ONLY
     @ID int
 AS
@@ -146,7 +148,9 @@ BEGIN
       AND   @ID > 0;
 END
 GO
+GO
 -- differs from the target only inside a string literal: must be reported as different
+GO
 CREATE PROCEDURE dbo.SP_CASE_LITERAL
 AS
 BEGIN

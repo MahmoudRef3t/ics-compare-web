@@ -104,13 +104,36 @@ public static class ScriptGenerator
         }, options);
     }
 
+    /// Rewrites the module header for the target, tolerating leading comments:
+    /// a module read back from SQL Server can start with the comment lines that sat above CREATE.
     private static string RewriteHeader(string definition, string kind, bool createOrAlter)
     {
         var text = definition.TrimStart();
-        var match = Regex.Match(text, @"^\s*CREATE\s+(OR\s+ALTER\s+)?(PROC(EDURE)?|VIEW|FUNCTION|TRIGGER)\b", RegexOptions.IgnoreCase);
-        if (!match.Success) return "-- WARNING: header not recognised, review before running\n" + text;
+        var comments = new StringBuilder();
+        while (true)
+        {
+            if (text.StartsWith("--", StringComparison.Ordinal))
+            {
+                int nl = text.IndexOf('\n');
+                if (nl < 0) { comments.Append(text); text = ""; break; }
+                comments.Append(text[..(nl + 1)]);
+                text = text[(nl + 1)..].TrimStart();
+                continue;
+            }
+            if (text.StartsWith("/*", StringComparison.Ordinal))
+            {
+                int end = text.IndexOf("*/", StringComparison.Ordinal);
+                if (end < 0) break;
+                comments.Append(text[..(end + 2)]).Append('\n');
+                text = text[(end + 2)..].TrimStart();
+                continue;
+            }
+            break;
+        }
+        var match = Regex.Match(text, @"^CREATE\s+(OR\s+ALTER\s+)?(PROC(EDURE)?|VIEW|FUNCTION|TRIGGER)\b", RegexOptions.IgnoreCase);
+        if (!match.Success) return "-- WARNING: header not recognised, review before running\n" + definition;
         var head = createOrAlter ? "CREATE OR ALTER " + kind : "CREATE " + kind;
-        return head + text[match.Length..];
+        return comments + head + text[match.Length..];
     }
 
     private static void AddTable(SyncScript script, ObjectDiff d, ComparisonResult result, ScriptOptions options)
@@ -144,6 +167,7 @@ public static class ScriptGenerator
             return;
         }
 
+        var droppedDefaults = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var f in d.Facets)
         {
             if (f.Name == "definition") continue;
@@ -164,12 +188,26 @@ public static class ScriptGenerator
                             Text = $"ALTER TABLE {table} ADD {col} {StripOrder(f.SourceText!)};\nGO"
                         }, options);
                     else if (f.Status == FacetStatus.Removed)
+                    {
+                        // A default constraint on the column has to go first, or SQL Server refuses the drop.
+                        foreach (var def in d.Facets.Where(x => x.Name.StartsWith("default:", StringComparison.OrdinalIgnoreCase)
+                                                                && (x.TargetText ?? "").Contains("FOR [" + name + "]", StringComparison.OrdinalIgnoreCase)))
+                        {
+                            var constraint = Quote(def.Name["default:".Length..]);
+                            droppedDefaults.Add(def.Name);
+                            Add(script, new ScriptStatement
+                            {
+                                Group = "Alter", ObjectName = d.DisplayName, Kind = "DEFAULT",
+                                Text = $"ALTER TABLE {table} DROP CONSTRAINT {constraint};\nGO"
+                            }, options);
+                        }
                         Add(script, new ScriptStatement
                         {
                             Group = "Alter", ObjectName = d.DisplayName, Kind = "COLUMN",
                             Text = $"ALTER TABLE {table} DROP COLUMN {col};\nGO",
                             Destructive = true, Note = "the column and its data are removed from the target"
                         }, options);
+                    }
                     else if (f.Status == FacetStatus.Changed)
                     {
                         if (Contains(f.SourceText, "IDENTITY") || Contains(f.TargetText, "IDENTITY"))
@@ -234,7 +272,7 @@ public static class ScriptGenerator
                             Text = $"ALTER TABLE {table} ADD CONSTRAINT {col} {f.SourceText};\nGO"
                         }, options);
                     }
-                    else if (f.Status == FacetStatus.Removed)
+                    else if (f.Status == FacetStatus.Removed && !droppedDefaults.Contains(f.Name))
                         Add(script, new ScriptStatement
                         {
                             Group = "Index and keys", ObjectName = d.DisplayName, Kind = constraintType,
@@ -259,12 +297,22 @@ public static class ScriptGenerator
         }
         else if (body != null)
         {
+            var text = d.Status == DiffStatus.OnlyInSource ? body : ToAlterSequence(body);
             Add(script, new ScriptStatement
             {
                 Group = d.Status == DiffStatus.OnlyInSource ? "Create" : "Alter",
-                ObjectName = d.DisplayName, Kind = "SEQUENCE", Text = body + "\nGO"
+                ObjectName = d.DisplayName, Kind = "SEQUENCE", Text = text + "\nGO",
+                Note = d.Status == DiffStatus.OnlyInSource ? null : "ALTER SEQUENCE keeps the current value; RESTART WITH moves it"
             }, options);
         }
+    }
+
+    /// ALTER SEQUENCE takes no AS <type> clause and uses RESTART WITH instead of START WITH.
+    private static string ToAlterSequence(string createText)
+    {
+        var text = Regex.Replace(createText, @"^\s*CREATE\s+SEQUENCE", "ALTER SEQUENCE", RegexOptions.IgnoreCase);
+        text = Regex.Replace(text, @"\s+AS\s+\w+", "", RegexOptions.IgnoreCase);
+        return Regex.Replace(text, @"\bSTART\s+WITH\b", "RESTART WITH", RegexOptions.IgnoreCase);
     }
 
     private static void AddSynonym(SyncScript script, ObjectDiff d, ScriptOptions options)
