@@ -117,6 +117,12 @@ public sealed class ObjectDiff
 public sealed class StatusCounts
 {
     public int Same, Different, FormattingOnly, OnlyInSource, OnlyInTarget, Failed;
+    /// <summary>
+    /// The headline the screen shows: objects that really differ. Formatting only is not one of
+    /// them, and this is the only place the number is worked out.
+    /// </summary>
+    public int Changed => Different + OnlyInSource + OnlyInTarget + Failed;
+    /// <summary>Every object compared, once: the four change states, the same ones and formatting only.</summary>
     public int Total => Same + Different + FormattingOnly + OnlyInSource + OnlyInTarget + Failed;
     public void Add(DiffStatus s)
     {

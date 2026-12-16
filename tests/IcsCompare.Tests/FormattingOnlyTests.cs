@@ -192,4 +192,43 @@ public class FormattingOnlyTests
         Assert.Single(r.Objects.Where(o => o.Status == DiffStatus.FormattingOnly));
         Assert.Empty(ScriptGenerator.Generate(r, new ScriptOptions { IncludeDestructive = true }).Statements);
     }
+
+    [Fact]
+    public void TheHeadlineNumberIsTheFourChangeStatesAndNothingElse()
+    {
+        // one of each state, so the headline can only be right one way
+        var src = Snap(
+            (ObjectKind.Procedure, "dbo", "SAME", "CREATE PROCEDURE dbo.SAME AS SELECT 1"),
+            (ObjectKind.Procedure, "dbo", "FMT", "CREATE PROCEDURE dbo.FMT AS\nBEGIN\n    SELECT 1;\nEND"),
+            (ObjectKind.Procedure, "dbo", "DIFF", "CREATE PROCEDURE dbo.DIFF AS SELECT 2"),
+            (ObjectKind.Procedure, "dbo", "ONLYSRC", "CREATE PROCEDURE dbo.ONLYSRC AS SELECT 3"));
+        var tgt = Snap(
+            (ObjectKind.Procedure, "dbo", "SAME", "CREATE PROCEDURE dbo.SAME AS SELECT 1"),
+            (ObjectKind.Procedure, "dbo", "FMT", "CREATE PROCEDURE dbo.FMT AS\nBEGIN\n  SELECT   1;\nEND"),
+            (ObjectKind.Procedure, "dbo", "DIFF", "CREATE PROCEDURE dbo.DIFF AS SELECT 4"),
+            (ObjectKind.Procedure, "dbo", "ONLYTGT", "CREATE PROCEDURE dbo.ONLYTGT AS SELECT 5"));
+        // a pair that could not be read, which is a real finding and part of the headline
+        var brokenSrc = new SchemaObject { Kind = ObjectKind.View, Schema = "dbo", Name = "BROKEN" };
+        brokenSrc.Error = "VIEW DEFINITION permission was denied";
+        src.Objects[brokenSrc.Key] = brokenSrc;
+        var brokenTgt = new SchemaObject { Kind = ObjectKind.View, Schema = "dbo", Name = "BROKEN" };
+        brokenTgt.Error = "VIEW DEFINITION permission was denied";
+        tgt.Objects[brokenTgt.Key] = brokenTgt;
+
+        var r = SchemaComparer.Compare(src, tgt);
+        Assert.Equal(1, r.Counts.Same);
+        Assert.Equal(1, r.Counts.FormattingOnly);
+        Assert.Equal(1, r.Counts.Different);
+        Assert.Equal(1, r.Counts.OnlyInSource);
+        Assert.Equal(1, r.Counts.OnlyInTarget);
+        Assert.Equal(1, r.Counts.Failed);
+
+        // the number the hero shows: different + only in source + only in target + could not be read
+        Assert.Equal(4, r.Counts.Changed);
+        Assert.Equal(r.Counts.Different + r.Counts.OnlyInSource + r.Counts.OnlyInTarget + r.Counts.Failed, r.Counts.Changed);
+        // formatting only is outside it, and every object is in exactly one state
+        Assert.NotEqual(r.Counts.Changed + r.Counts.FormattingOnly, r.Counts.Changed);
+        Assert.Equal(6, r.Counts.Total);
+        Assert.Equal(r.Objects.Count, r.Counts.Total);
+    }
 }

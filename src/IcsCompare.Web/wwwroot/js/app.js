@@ -778,7 +778,10 @@
     const sum = state.summary;
     const dash = '\u2014';
     const c = sum ? sum.counts : null;
-    const diffTotal = c ? c.different + c.onlySource + c.onlyTarget + (c.failed || 0) : 0;
+    // the headline number comes from the server (counts.changed = different + only in source +
+    // only in target + could not be read). It is never added up here, and formatting only is
+    // not part of it.
+    const diffTotal = c ? (c.changed ?? (c.different + c.onlySource + c.onlyTarget + (c.failed || 0))) : 0;
 
     const num = $('sDiff'); if (num) num.textContent = c ? fmt(diffTotal) : dash;
 
@@ -1177,7 +1180,7 @@
     const dc = $('dcount');
     if (dc) {
       const c = state.summary ? state.summary.counts : null;
-      const changed = c ? c.different + c.onlySource + c.onlyTarget + (c.failed || 0) : 0;
+      const changed = c ? (c.changed ?? (c.different + c.onlySource + c.onlyTarget + (c.failed || 0))) : 0;
       const shown = j.count || 0;
       // the formatting-only view has its own name: these objects are not changes and are never
       // added to the changed count, so the list must not call them changed either

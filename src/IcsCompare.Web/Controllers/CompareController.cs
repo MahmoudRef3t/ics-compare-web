@@ -279,7 +279,9 @@ public sealed class CompareController : Controller
         var (changedObjects, changes) = ChangeCount.Totals(r.Objects);
         return Json(new
         {
-            counts = new { same = r.Counts.Same, different = r.Counts.Different, formattingOnly = r.Counts.FormattingOnly, onlySource = r.Counts.OnlyInSource, onlyTarget = r.Counts.OnlyInTarget, failed = r.Counts.Failed, total = r.Counts.Total },
+            // changed is the headline number the screen shows, worked out once on the server so the
+            // page can never add up a different total of its own
+            counts = new { changed = r.Counts.Changed, same = r.Counts.Same, different = r.Counts.Different, formattingOnly = r.Counts.FormattingOnly, onlySource = r.Counts.OnlyInSource, onlyTarget = r.Counts.OnlyInTarget, failed = r.Counts.Failed, total = r.Counts.Total },
             changes = new { objects = changedObjects, count = changes },
             kinds = Enum.GetValues<ObjectKind>().Select(k =>
             {

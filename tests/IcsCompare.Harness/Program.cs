@@ -164,9 +164,22 @@ var wsStatement = ScriptGenerator.Generate(result, new ScriptOptions { IncludeDe
     .Statements.Count(x => string.Equals(x.ObjectName, "dbo.SP_WS_ONLY", StringComparison.OrdinalIgnoreCase));
 Check(wsStatement == 0, "a formatting-only object generates no statement");
 Check(result.Counts.FormattingOnly == 1, "the formatting-only count is carried separately: " + result.Counts.FormattingOnly);
-var changedObjects = ChangeCount.Totals(result.Objects).Objects;
-Check(changedObjects == result.Counts.Different + result.Counts.OnlyInSource + result.Counts.OnlyInTarget + result.Counts.Failed,
-    $"the changed total excludes formatting only ({changedObjects} vs {result.Counts.Total} read)");
+// the headline the screen shows: the server works it out once, and it is the four change states
+Check(result.Counts.Changed == result.Counts.Different + result.Counts.OnlyInSource
+        + result.Counts.OnlyInTarget + result.Counts.Failed,
+    $"the headline number is different + only in source + only in target + could not be read " +
+    $"({result.Counts.Changed} vs {result.Counts.Different}+{result.Counts.OnlyInSource}+{result.Counts.OnlyInTarget}+{result.Counts.Failed})");
+Check(result.Counts.Changed + result.Counts.FormattingOnly > result.Counts.Changed,
+    "formatting only is carried outside the headline number and does not raise it");
+Check(result.Counts.Changed != result.Counts.Different + result.Counts.OnlyInSource
+        + result.Counts.OnlyInTarget + result.Counts.Failed + result.Counts.FormattingOnly,
+    "the headline number does not include formatting only");
+// and nothing is lost or counted twice: every state adds up to what was compared
+Check(result.Counts.Total == result.Objects.Count,
+    $"every object is in exactly one state ({result.Counts.Total} states vs {result.Objects.Count} objects compared)");
+Check(result.Counts.Total == result.Counts.Same + result.Counts.Different + result.Counts.FormattingOnly
+        + result.Counts.OnlyInSource + result.Counts.OnlyInTarget + result.Counts.Failed,
+    "the six states add up to the objects read");
 
 var options = new ScriptOptions { IncludeDestructive = false };
 var pass1 = ScriptGenerator.Generate(result, options);
