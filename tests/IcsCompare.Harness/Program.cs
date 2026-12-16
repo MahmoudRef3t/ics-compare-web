@@ -123,8 +123,12 @@ Check(remaining.All(o => o.Name is "SP_ONLY_TARGET" or "V_EMP_LIST" or "ST_ISSUE
     "after pass 1 the only differences left are the destructive ones: " + string.Join("; ", remaining.Select(Describe)));
 
 var issue2 = result2.Objects.First(o => o.Kind == ObjectKind.Table && o.Name == "ST_ISSUE");
-Check(issue2.Facets.All(f => f.Name is "column:AMOUNT" or "column:OLD_FLAG" or "column:ISSUE_DATE"),
-    "after pass 1 the only table differences left are the destructive ones: " + string.Join(" | ", issue2.Facets.Select(f => f.Name)));
+// By design, pass 1 leaves exactly these: the narrowing type, the NULL to NOT NULL change,
+// the index that has to travel with that change, and the column drop.
+var expectedLeft1 = new[] { "column:ISSUE_DATE", "column:AMOUNT", "index:IX_ST_ISSUE_EMP", "column:OLD_FLAG" };
+var actualLeft1 = issue2.Facets.Select(f => f.Name).OrderBy(x => x).ToArray();
+Check(actualLeft1.SequenceEqual(expectedLeft1.OrderBy(x => x)),
+    "after pass 1 the table differences left are exactly the destructive set: " + string.Join(" | ", actualLeft1));
 
 var pass2 = ScriptGenerator.Generate(result2, new ScriptOptions
 {

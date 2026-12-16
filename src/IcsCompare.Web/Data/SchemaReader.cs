@@ -217,7 +217,7 @@ ORDER BY c.object_id, c.column_id", conn))
                     obj.FacetGroups["column:" + column] = "Columns";
                     obj.FacetOrder["column:" + column] = r.GetInt32(1);
 
-                    if (!await r.IsDBNullAsync(13, ct) && !await r.IsDBNullAsync(14 + 1, ct) && r.GetBoolean(9) == false)
+                    if (!await r.IsDBNullAsync(13, ct) && !await r.IsDBNullAsync(14, ct) && r.GetBoolean(9) == false)
                     {
                         var dfName = r.GetString(13);
                         obj.Facets["default:" + dfName] = "DEFAULT " + r.GetString(14) + " FOR [" + column.Replace("]", "]]") + "]";
