@@ -33,6 +33,8 @@
 
   const cap = (s) => sides[s].name;
   const pre = (k) => (k === 'src' ? 'Src' : 'Tgt');
+  // one save-password control per card, each bound to its own side
+  const saveBox = (k) => $(k === 'src' ? 'savePwSource' : 'savePwTarget');
 
   // remember --------------------------------------------------------------------------------
   async function loadRemembered() {
@@ -50,6 +52,8 @@
         p.value = '';
         p.placeholder = 'saved password in use';
         p.dataset.stored = '1';
+        const box = saveBox(k);
+        if (box) box.checked = true;
       }
     } catch { /* the page still works without it */ }
   }
@@ -79,7 +83,6 @@
     if (tb) tb.addEventListener('click', () => test(k));
     const flt = $('dbFilter' + cap(k));
     if (flt) flt.addEventListener('input', (e) => renderDbList(k, e.target.value));
-    $('sys' + cap(k)).addEventListener('change', () => { if (sides[k].dbs.length) loadDatabases(k); });
   }
 
   soft('testBoth').addEventListener('click', async () => {
@@ -108,9 +111,8 @@
       password: s.storedPass && !$(k + 'Pass').value ? STORED : $(k + 'Pass').value,
       trustServerCertificate: true,
       encrypt: true,
-      remember: $('savePw').checked,
-      side: k,
-      includeSystem: $('sys' + cap(k)).checked
+      remember: saveBox(k).checked,
+      side: k
     };
   }
 
@@ -174,7 +176,11 @@
       sides[k].server = $(k + 'Server').value.trim();
       sides[k].user = $(k + 'User').value.trim();
       sides[k].edition = editionLabel(j);
-      if (j.savedPassword) sides[k].storedPass = true;
+      if (j.savedPassword) {
+        sides[k].storedPass = true;
+        const box = saveBox(k);
+        if (box) box.checked = true;
+      }
       if (sides[k].storedPass && !sides[k].db) { /* keep the marker */ }
       $('msg' + cap(k)).textContent = '';
       if (!sides[k].db && sides[k].dbs.length) sides[k].db = sides[k].dbs[0].name;
@@ -795,7 +801,7 @@
     paintDockTarget();
   }
 
-  const connControls = '.dbrow, .authbtn, #srcServer, #tgtServer, #srcUser, #tgtUser, #srcPass, #tgtPass, #sysSource, #sysTarget';
+  const connControls = '.dbrow, .authbtn, #srcServer, #tgtServer, #srcUser, #tgtUser, #srcPass, #tgtPass';
   document.addEventListener('input', (e) => {
     if (e.target && e.target.closest && e.target.closest(connControls)) invalidatePlan('A connection field changed.');
   }, true);
@@ -998,9 +1004,21 @@
       if (btn) btn.setAttribute('aria-expanded', 'false');
     }
   }
+  // Clicking dead space in the picker puts the caret back on the first field.
+  // It must never do that when the click landed on something the user is using,
+  // and never while a field inside the picker already has the caret.
+  const isField = (el) => !!el && /^(INPUT|SELECT|TEXTAREA)$/.test(el.tagName);
   for (const k of ['src', 'tgt']) {
     const pick = $('pick' + cap(k));
-    if (pick) pick.addEventListener('click', () => { const first = $(k + 'Server'); if (first) first.focus(); });
+    if (!pick) continue;
+    pick.addEventListener('click', (e) => {
+      const t = e.target;
+      if (t && t.closest && t.closest('input, select, textarea, button, label, a, .pr, .dbrow')) return;
+      const active = document.activeElement;
+      if (isField(active) && pick.contains(active)) return;
+      const first = $(k + 'Server');
+      if (first && first.offsetParent !== null) first.focus();
+    });
   }
   document.addEventListener('keydown', (e) => {
     if (e.key !== 'Escape') return;

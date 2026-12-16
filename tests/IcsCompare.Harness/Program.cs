@@ -42,11 +42,13 @@ try
         var system = new[] { "master", "model", "msdb", "tempdb" };
         Check(!databases.Any(d => system.Contains(d.Name, StringComparer.OrdinalIgnoreCase)),
             "the default database list has no system databases in it");
-        var withSystem = await ServerProbe.ListDatabasesAsync(masterCs, includeSystem: true);
-        Check(withSystem.Any(d => d.Name.Equals(scratch, StringComparison.OrdinalIgnoreCase)),
-            "the show-system-databases list still contains that user database");
-        Check(withSystem.Any(d => d.Name.Equals("master", StringComparison.OrdinalIgnoreCase)),
-            "master appears only when the show-system-databases option is on");
+        var again = await ServerProbe.ListDatabasesAsync(masterCs);
+        Check(again.Any(d => d.Name.Equals(scratch, StringComparison.OrdinalIgnoreCase)),
+            "a second listing still contains that user database");
+        Check(!again.Any(d => d.Name.Equals("master", StringComparison.OrdinalIgnoreCase)),
+            "master never appears, there is no option that would bring it back");
+        Check(!again.Any(d => d.Name.Equals("tempdb", StringComparison.OrdinalIgnoreCase)),
+            "tempdb never appears either");
     }
     finally
     {

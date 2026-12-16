@@ -43,7 +43,7 @@ public sealed class CompareController : Controller
             var resolved = Resolve(request);
             var problem = resolved.FirstProblem(true);
             if (problem != null) return Json(new { ok = false, error = new { field = problem.Field, message = problem.Message } });
-            var list = await ServerProbe.ListDatabasesAsync(resolved.Build(), request.IncludeSystem);
+            var list = await ServerProbe.ListDatabasesAsync(resolved.Build());
             var info = await ServerProbe.ProbeAsync(resolved.Build());
             if (request.Remember) SaveRemembered(request, resolved);
             return Json(new

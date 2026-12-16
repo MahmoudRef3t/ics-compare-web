@@ -32,7 +32,7 @@ SELECT
         return new ServerInfo(version, Text(r, 4), Text(r, 2), Text(r, 3), major);
     }
 
-    public static async Task<List<DatabaseEntry>> ListDatabasesAsync(string connectionString, bool includeSystem = false, CancellationToken ct = default)
+    public static async Task<List<DatabaseEntry>> ListDatabasesAsync(string connectionString, CancellationToken ct = default)
     {
         await using var conn = new SqlConnection(connectionString);
         await conn.OpenAsync(ct);
@@ -45,11 +45,11 @@ SELECT d.name,
        CASE WHEN d.database_id <= 4 THEN 1 ELSE 0 END
 FROM sys.databases d
 WHERE HAS_DBACCESS(d.name) = 1
-  AND (@includeSystem = 1 OR d.database_id > 4)
-ORDER BY CASE WHEN d.database_id <= 4 THEN 1 ELSE 0 END, d.name";
+  AND d.database_id > 4
+  AND d.name NOT IN ('master', 'model', 'msdb', 'tempdb')
+ORDER BY d.name";
         SqlGuard.AssertReadOnly(sql);
         await using var cmd = new SqlCommand(sql, conn);
-        cmd.Parameters.AddWithValue("@includeSystem", includeSystem ? 1 : 0);
         var list = new List<DatabaseEntry>();
         await using var r = await cmd.ExecuteReaderAsync(ct);
         while (await r.ReadAsync(ct))

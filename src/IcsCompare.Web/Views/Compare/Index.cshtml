@@ -91,7 +91,6 @@
         </div>
 
         <div class="foot">
-            <label class="chk"><input type="checkbox" id="savePw" /><span class="t2">Save password</span></label>
             <div class="rt">
                 <button type="button" class="ghost" id="syncDownload">Download .sql</button>
                 <button type="button" class="link hidden" id="againBtn">Compare again</button>
@@ -113,7 +112,7 @@
             <div class="creds hidden" id="credsSource">
                 <div class="fld"><label for="srcServer">Server</label><input id="srcServer" placeholder="SERVER\INSTANCE" autocomplete="off" spellcheck="false" /><span class="err" id="errSrcServer"></span></div>
                 <div class="fld"><label for="srcUser">Login</label><input id="srcUser" placeholder="sa" autocomplete="off" spellcheck="false" /><span class="err" id="errSrcUser"></span></div>
-                <div class="fld pw"><label for="srcPass">Password</label><input id="srcPass" type="password" autocomplete="off" /><span class="err" id="errSrcPass"></span></div>
+                <div class="fld pw"><label for="srcPass">Password</label><input id="srcPass" type="password" autocomplete="off" /><label class="pwsave"><input type="checkbox" id="savePwSource" /><span class="t2">Save password</span></label><span class="err" id="errSrcPass"></span></div>
                 <div class="fld authf"><label>Auth</label>
                     <div class="authpick" id="srcAuthPick">
                         <button type="button" class="authbtn on" data-auth="sql">SQL</button>
@@ -122,7 +121,6 @@
                     <span class="err" id="errSrcAuth"></span>
                 </div>
                 <button class="primary btn" id="loadSource" type="button">Connect</button>
-                <label class="sysline" title="Also list the server's system databases"><input type="checkbox" id="sysSource" /> System databases</label>
             </div>
             <div class="pfilter" id="filterRowSource">
                 <input id="dbFilterSource" class="dbfilter" placeholder="Filter databases" autocomplete="off" spellcheck="false" />
@@ -141,7 +139,7 @@
             <div class="creds hidden" id="credsTarget">
                 <div class="fld"><label for="tgtServer">Server</label><input id="tgtServer" placeholder="SERVER\INSTANCE" autocomplete="off" spellcheck="false" /><span class="err" id="errTgtServer"></span></div>
                 <div class="fld"><label for="tgtUser">Login</label><input id="tgtUser" placeholder="sa" autocomplete="off" spellcheck="false" /><span class="err" id="errTgtUser"></span></div>
-                <div class="fld pw"><label for="tgtPass">Password</label><input id="tgtPass" type="password" autocomplete="off" /><span class="err" id="errTgtPass"></span></div>
+                <div class="fld pw"><label for="tgtPass">Password</label><input id="tgtPass" type="password" autocomplete="off" /><label class="pwsave"><input type="checkbox" id="savePwTarget" /><span class="t2">Save password</span></label><span class="err" id="errTgtPass"></span></div>
                 <div class="fld authf"><label>Auth</label>
                     <div class="authpick" id="tgtAuthPick">
                         <button type="button" class="authbtn on" data-auth="sql">SQL</button>
@@ -150,7 +148,6 @@
                     <span class="err" id="errTgtAuth"></span>
                 </div>
                 <button class="primary btn" id="loadTarget" type="button">Connect</button>
-                <label class="sysline" title="Also list the server's system databases"><input type="checkbox" id="sysTarget" /> System databases</label>
             </div>
             <div class="pfilter" id="filterRowTarget">
                 <input id="dbFilterTarget" class="dbfilter" placeholder="Filter databases" autocomplete="off" spellcheck="false" />

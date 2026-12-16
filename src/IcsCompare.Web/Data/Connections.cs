@@ -26,7 +26,6 @@ public sealed class ConnectionRequest
     public bool TrustServerCertificate { get; set; } = true;
     public bool Encrypt { get; set; } = true;
     public bool Remember { get; set; } = true;
-    public bool IncludeSystem { get; set; }
 
     /// <summary>Which side this connection belongs to: "src" or "tgt". A saved password is kept per side.</summary>
     public string Side { get; set; } = "src";

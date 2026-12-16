@@ -938,7 +938,7 @@ body{background:var(--bg);font:13px/1.45 -apple-system,"Segoe UI",Inter,Roboto,s
   .dock{flex:0 0 168px}
 }
 
-/* the connect form is one row: server, login, password, auth, connect, system databases */
+/* the connect form is one row: server, login, password, auth, connect */
 .creds{grid-template-columns:1.15fr .8fr .95fr auto auto auto}
 .creds .chk.mini{align-self:center;justify-self:start}
 .creds .chk.mini .t2{white-space:nowrap}
