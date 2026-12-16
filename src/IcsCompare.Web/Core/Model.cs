@@ -25,6 +25,10 @@ public sealed class SchemaObject
     public string Hash { get; set; } = "";
     /// Set when the object could not be read. It is then reported as Failed, never as Same.
     public string? Error { get; set; }
+    /// True when the server marks the object as shipped by SQL Server. Such an object is still read,
+    /// because a real object can carry that flag and hiding it would make the comparison claim it is
+    /// missing from the target.
+    public bool IsMsShipped { get; init; }
     /// Extra scalar facts shown in the header (e.g. "disabled" for a trigger).
     public Dictionary<string, string> Notes { get; } = new(StringComparer.OrdinalIgnoreCase);
     /// Named comparable parts. Code objects use the single facet "definition";

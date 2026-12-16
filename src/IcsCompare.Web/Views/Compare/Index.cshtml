@@ -55,6 +55,9 @@
             </div>
         </section>
 
+        <!-- the type filter: every kind with its own count, one row across the page, never folded away -->
+        <div class="chips chipsband" id="kinds"></div>
+
         <div class="work">
             <section class="band listband">
                 <div class="lh">
@@ -67,12 +70,9 @@
                         <option value="onlysource">missing</option>
                         <option value="onlytarget">extra</option>
                         <option value="failed">failed</option>
-                        <option value="same">same</option>
-                        <option value="all">all objects</option>
                     </select>
                     <input class="mini-search" id="search" placeholder="Search" autocomplete="off" spellcheck="false" />
                 </div>
-                <div class="chips" id="kinds"></div>
                 <div class="gh">
                     <label class="cbx" title="Tick every object in this list"><input type="checkbox" id="pickAll" /><span></span></label>
                     <span class="g1">Object</span>
@@ -84,7 +84,7 @@
             </section>
 
             <div class="paneswrap">
-                <div class="objbar">
+                <div class="objbar hide">
                     <span class="onm" id="objName">&mdash;</span>
                     <span class="okind" id="objKind"></span>
                     <span class="ometa" id="objMeta"></span>
@@ -133,7 +133,6 @@
                 <div class="fl2" id="footNote">Nothing has been run.</div>
             </div>
             <span class="grow"></span>
-            <span class="meta"><span id="heroTime">&mdash;</span><span class="sep">&middot;</span><span id="machine">&mdash;</span></span>
             <button type="button" class="ghost" id="runBtn" disabled>Run on target&hellip;</button>
             <button type="button" class="ghost" id="syncDownload">Save script</button>
             <button type="button" class="hidden" id="syncExecute"></button>

@@ -6,7 +6,8 @@ using Microsoft.Data.SqlClient;
 namespace IcsCompare.Web.Data;
 
 public sealed record SyncStatementOutcome(
-    int Index, string Kind, string ObjectName, bool Ok, bool Skipped, long ElapsedMs, string? Error, int? LineNumber);
+    int Index, string Kind, string ObjectName, bool Ok, bool Skipped, long ElapsedMs, string? Error, int? LineNumber,
+    string? Rewritten = null);
 
 /// <summary>A statement the pre-flight check would run as CREATE against an object the target already has.</summary>
 public sealed record PreflightConflict(int Index, string Kind, string ObjectName);
@@ -14,7 +15,7 @@ public sealed record PreflightConflict(int Index, string Kind, string ObjectName
 public sealed record SyncRunResult(
     bool Ok, bool Simulated, string? RollbackFile, string? LogFile, long ElapsedMs, int FailedIndex,
     IReadOnlyList<SyncStatementOutcome> Statements, string? Error, int? LineNumber, string? ServerMessage,
-    string? Cause = null, string? Hint = null);
+    string? Cause = null, string? Hint = null, string? UndoFile = null);
 
 /// <summary>What the server's answer means, in words the user can act on.</summary>
 public sealed record SyncFailure(string Cause, string Hint);
@@ -22,8 +23,9 @@ public sealed record SyncFailure(string Cause, string Hint);
 /// <summary>
 /// Runs selected statements against the target connection only, one statement at a time, and keeps
 /// going when a statement fails so the report can name every one that did not apply. Each statement
-/// commits on its own, so the rollback script written next to the run is the way back. The script is
-/// written to disk before anything runs; if that write fails nothing runs.
+/// commits on its own, so the undo script written next to the run is the way back: a CREATE is undone
+/// by a DROP, an ALTER by putting the target's previous definition back. The script and the planned
+/// undo are written to disk before anything runs; if that write fails nothing runs.
 /// </summary>
 public static class SyncRunner
 {
@@ -119,6 +121,80 @@ public static class SyncRunner
     /// <summary>Names of every object the target already has, one row per "schema.name", lower-cased.
     /// A single read of the catalogs: the check never writes and never touches the source.
     /// </summary>
+    /// <summary>The object names the target holds right now, as the target reports them.</summary>
+    private static async Task<HashSet<string>> ReadExistingAsync(SqlConnection conn, CancellationToken ct)
+    {
+        var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        await using var cmd = new SqlCommand(ExistingObjectsSql, conn) { CommandTimeout = CommandTimeout };
+        await using var reader = await cmd.ExecuteReaderAsync(ct);
+        while (await reader.ReadAsync(ct))
+            if (!reader.IsDBNull(0)) existing.Add(reader.GetString(0));
+        return existing;
+    }
+
+    private static readonly HashSet<string> ModuleKinds = new(StringComparer.OrdinalIgnoreCase)
+        { "PROCEDURE", "PROC", "VIEW", "FUNCTION", "TRIGGER" };
+
+    /// <summary>
+    /// Puts the right verb on every statement for the target as it is now. A module that is already
+    /// there is sent as ALTER, one that is not is sent as CREATE; anything that cannot be re-stated
+    /// (a table, an index) keeps its text and is left to the pre-flight to refuse.
+    /// </summary>
+    public static List<(int Index, ScriptStatement Statement, string? Rewritten)> Resolve(
+        IReadOnlyList<(int Index, ScriptStatement Statement)> chosen, ISet<string> existingOnTarget)
+    {
+        var list = new List<(int, ScriptStatement, string?)>();
+        foreach (var (index, st) in chosen)
+        {
+            var kind = (st.Kind ?? "").Trim().ToUpperInvariant();
+            if (!ModuleKinds.Contains(kind)) { list.Add((index, st, null)); continue; }
+            var key = (st.Schema != null && st.Name != null)
+                ? st.Schema + "." + st.Name
+                : st.ObjectName;
+            if (string.IsNullOrWhiteSpace(key)) { list.Add((index, st, null)); continue; }
+            var present = existingOnTarget.Contains(key);
+            var verb = SchemaStatementGuard.FirstVerb(st.Text);
+            if (present && verb == "CREATE")
+            {
+                var altered = UndoScript.ToAlter(st.Text, kind);
+                if (altered != null)
+                {
+                    list.Add((index, Copy(st, altered), "sent as ALTER: the target already had this object"));
+                    continue;
+                }
+            }
+            else if (!present && verb == "ALTER")
+            {
+                var created = ToCreate(st.Text);
+                if (created != null)
+                {
+                    list.Add((index, Copy(st, created), "sent as CREATE: the object was not on the target"));
+                    continue;
+                }
+            }
+            list.Add((index, st, null));
+        }
+        return list;
+    }
+
+    private static ScriptStatement Copy(ScriptStatement st, string text) => new()
+    {
+        Group = st.Group, ObjectName = st.ObjectName, Kind = st.Kind, Text = text,
+        Destructive = st.Destructive, Note = st.Note, Schema = st.Schema, Name = st.Name,
+        NeedsManualStep = st.NeedsManualStep, ManualWhy = st.ManualWhy
+    };
+
+    /// <summary>The statement's text with its verb turned back into CREATE.</summary>
+    public static string? ToCreate(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return null;
+        var m = System.Text.RegularExpressions.Regex.Match(text,
+            @"^\s*ALTER\s+(PROC(EDURE)?|VIEW|FUNCTION|TRIGGER)\b",
+            System.Text.RegularExpressions.RegexOptions.IgnoreCase);
+        if (!m.Success) return null;
+        return "CREATE " + text.TrimStart()[m.Length..].TrimStart();
+    }
+
     private const string ExistingObjectsSql = @"
 SELECT LOWER(s.name + '.' + o.name)
   FROM sys.objects o JOIN sys.schemas s ON s.schema_id = o.schema_id
@@ -172,7 +248,8 @@ SELECT LOWER(s.name + '.' + y.name) FROM sys.synonyms y JOIN sys.schemas s ON s.
         IReadOnlyList<(int Index, ScriptStatement Statement)> chosen,
         IReadOnlyList<ScriptStatement> generated,
         string directory,
-        CancellationToken ct = default)
+        CancellationToken ct = default,
+        IReadOnlyDictionary<string, string?>? previousDefinitions = null)
     {
         // 1. nothing runs unless every statement is ours and is schema DDL
         var allowed = generated.Select(g => g.Text).ToList();
@@ -180,37 +257,77 @@ SELECT LOWER(s.name + '.' + y.name) FROM sys.synonyms y JOIN sys.schemas s ON s.
             SchemaStatementGuard.AssertGenerated(st.Text, allowed);
 
         var stamp = DateTime.Now.ToString("yyyyMMdd-HHmmss");
-        var header = $"-- Schema Compare sync script\n-- written {DateTime.Now:yyyy-MM-dd HH:mm:ss}\n-- target: {target.Server} / {target.Database}\n-- statements: {chosen.Count}\n-- The source database is never written to.";
-        var script = BuildScript(chosen.Select(c => c.Statement), header);
-
-        // 2. the script goes to disk before it goes to the server
-        string file;
-        try
-        {
-            Directory.CreateDirectory(directory);
-            file = Path.Combine(directory, $"sync-{stamp}.sql");
-            await File.WriteAllTextAsync(file, script, new UTF8Encoding(false), ct);
-        }
-        catch (Exception ex)
-        {
-            return new SyncRunResult(false, false, null, null, 0, -1, Array.Empty<SyncStatementOutcome>(),
-                "The script could not be written to disk, so nothing was executed: " + ex.Message, null, null);
-        }
-
         var outcomes = new List<SyncStatementOutcome>();
         var total = Stopwatch.StartNew();
         var failures = new List<(int Index, string Why)>();
         var lostConnection = false;
+        var script = "";
+        string? scriptFile = null;
+        string? undoFile = null;
 
         try
         {
             await using var conn = await SqlSession.OpenAsync(target.Build(), ct);
+
+            // 2. the target's own catalog decides the verb, at the moment of execution. The comparison
+            //    can be wrong about existence - a read that failed on the target makes an object look
+            //    missing - and the catalog cannot. A CREATE aimed at an object that is already there is
+            //    sent as ALTER; an ALTER aimed at one that is gone is sent as CREATE. Nothing is sent
+            //    with a verb the target contradicts.
+            var existing = await ReadExistingAsync(conn, ct);
+            var effective = Resolve(chosen, existing);
+
+            var header = $"-- Schema Compare sync script\n-- written {DateTime.Now:yyyy-MM-dd HH:mm:ss}\n-- target: {target.Server} / {target.Database}\n-- statements: {effective.Count}\n-- The source database is never written to.";
+            script = BuildScript(effective.Select(e => e.Statement), header);
+
+            // 3. the script goes to disk before it goes to the server
+            try
+            {
+                Directory.CreateDirectory(directory);
+                scriptFile = Path.Combine(directory, $"sync-{stamp}.sql");
+                await File.WriteAllTextAsync(scriptFile, script, new UTF8Encoding(false), ct);
+            }
+            catch (Exception ex)
+            {
+                return new SyncRunResult(false, false, null, null, 0, -1, Array.Empty<SyncStatementOutcome>(),
+                    "The script could not be written to disk, so nothing was executed: " + ex.Message, null, null);
+            }
+
+            // 3b. the way back is written before anything runs: the inverse of every statement in the
+            //     selection, so even a run that dies half way has its undo on disk. It is rewritten
+            //     after the run to hold only the statements that actually applied.
+            undoFile = Path.Combine(directory, $"undo-{stamp}.sql");
+            try
+            {
+                var planned = UndoScript.Build(effective.Select(e => (e.Index, e.Statement)), previousDefinitions);
+                await File.WriteAllTextAsync(undoFile, UndoScript.Render(planned,
+                    $"-- Schema Compare undo script (planned)\n-- written {DateTime.Now:yyyy-MM-dd HH:mm:ss}\n-- target: {target.Server} / {target.Database}\n-- rewritten after the run to list only what applied"),
+                    new UTF8Encoding(false), ct);
+            }
+            catch { undoFile = null!; }
+
+            // 3c. what needs a hand on the server first, asked of the target now: a column added NOT
+            //     NULL to a table that holds rows is refused, and the default that would have satisfied
+            //     it comes as its own statement behind it, so the whole group fails.
+            var tables = effective
+                .Where(e => ManualSteps.IsNotNullColumnAdd(e.Statement.Text, out _))
+                .Select(e => ManualSteps.Normalize(e.Statement.ObjectName));
+            var nonEmpty = await ManualSteps.NonEmptyTablesAsync(target, tables, ct);
+            var manual = ManualSteps.Find(effective.Select(e => (e.Index, e.Statement)), nonEmpty)
+                .ToDictionary(f => f.Index);
+
             // Each statement runs on its own, and a statement that fails does not stop the run: it is
             // recorded and the next one is tried. That is how the approved Windows build behaves, and
             // nothing is hidden - the report names every statement that did not apply, with the
             // server's own reason.
-            foreach (var (index, st) in chosen)
+            foreach (var (index, st, rewritten) in effective)
             {
+                if (manual.TryGetValue(index, out var finding))
+                {
+                    outcomes.Add(new SyncStatementOutcome(index, st.Kind, st.ObjectName, false, true, 0,
+                        "not run: " + finding.Why, null, rewritten));
+                    continue;
+                }
                 var sw = Stopwatch.StartNew();
                 try
                 {
@@ -221,7 +338,7 @@ SELECT LOWER(s.name + '.' + y.name) FROM sys.synonyms y JOIN sys.schemas s ON s.
                         await cmd.ExecuteNonQueryAsync(ct);
                     }
                     sw.Stop();
-                    outcomes.Add(new SyncStatementOutcome(index, st.Kind, st.ObjectName, true, false, sw.ElapsedMilliseconds, null, null));
+                    outcomes.Add(new SyncStatementOutcome(index, st.Kind, st.ObjectName, true, false, sw.ElapsedMilliseconds, null, null, rewritten));
                 }
                 catch (SqlException ex)
                 {
@@ -229,7 +346,7 @@ SELECT LOWER(s.name + '.' + y.name) FROM sys.synonyms y JOIN sys.schemas s ON s.
                     var why = Classify(ex);
                     failures.Add((index, ex.Message + " - " + why.Cause + ". " + why.Hint));
                     outcomes.Add(new SyncStatementOutcome(index, st.Kind, st.ObjectName, false, false, sw.ElapsedMilliseconds,
-                        ex.Message + " (" + why.Cause + ")", ex.LineNumber));
+                        ex.Message + " (" + why.Cause + ")", ex.LineNumber, rewritten));
                 }
             }
         }
@@ -250,13 +367,25 @@ SELECT LOWER(s.name + '.' + y.name) FROM sys.synonyms y JOIN sys.schemas s ON s.
         var applied = outcomes.Count(o => o.Ok);
         var failedCount = outcomes.Count(o => !o.Ok && !o.Skipped);
         var skippedCount = outcomes.Count(o => o.Skipped);
-        var ok = failedCount == 0 && !lostConnection;
+        var ok = failedCount == 0 && !lostConnection && skippedCount == 0;
         var failedIndex = failures.Count > 0 ? failures[0].Index : -1;
         var failure = failures.Count == 0 ? null : string.Join("\n", failures.Take(8).Select(f => f.Why));
         int? failureLine = null;
         string? serverMessage = null;
         string? cause = null;
         string? hint = null;
+
+        // 2c. the undo script now holds only what applied, because only that needs putting back
+        try
+        {
+            var appliedOutcomes = outcomes.Where(o => o.Ok).ToList();
+            var appliedChosen = chosen.Where(c => appliedOutcomes.Any(o => o.Index == c.Index)).ToList();
+            var undo = UndoScript.Build(appliedChosen, previousDefinitions);
+            await File.WriteAllTextAsync(undoFile, UndoScript.Render(undo,
+                $"-- Schema Compare undo script\n-- written {DateTime.Now:yyyy-MM-dd HH:mm:ss}\n-- target: {target.Server} / {target.Database}\n-- statements applied by the run: {appliedOutcomes.Count}"),
+                new UTF8Encoding(false), ct);
+        }
+        catch { }
 
         // 3. an execution log with the same script and the result, next to the rollback file
         string? logFile = null;
@@ -272,6 +401,6 @@ SELECT LOWER(s.name + '.' + y.name) FROM sys.synonyms y JOIN sys.schemas s ON s.
         }
         catch { logFile = null; }
 
-        return new SyncRunResult(ok, false, file, logFile, total.ElapsedMilliseconds, failedIndex, outcomes, failure, failureLine, serverMessage, cause, hint);
+        return new SyncRunResult(ok, false, scriptFile, logFile, total.ElapsedMilliseconds, failedIndex, outcomes, failure, failureLine, serverMessage, cause, hint, undoFile);
     }
 }

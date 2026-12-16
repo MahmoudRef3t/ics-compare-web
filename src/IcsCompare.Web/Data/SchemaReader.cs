@@ -40,13 +40,12 @@ public sealed class SchemaReader
 
         // ---- phase 1: counts -----------------------------------------------------------------
         var countWatch = Stopwatch.StartNew();
-        var objects = new List<(int Id, string Schema, string Name, ObjectKind Kind)>();
+        var objects = new List<(int Id, string Schema, string Name, ObjectKind Kind, bool Shipped)>();
         const string countSql = @"
-SELECT o.object_id, s.name AS schema_name, o.name, RTRIM(o.type) AS type
+SELECT o.object_id, s.name AS schema_name, o.name, RTRIM(o.type) AS type, o.is_ms_shipped
 FROM sys.objects o
 JOIN sys.schemas s ON s.schema_id = o.schema_id
-WHERE o.is_ms_shipped = 0
-  AND o.type IN ('U','V','P','PC','FN','IF','TF','TR','SO','SN')";
+WHERE o.type IN ('U','V','P','PC','FN','IF','TF','TR','SO','SN')";
         SqlGuard.AssertReadOnly(countSql);
         await using (var cmd = new SqlCommand(countSql, conn))
         await using (var r = await cmd.ExecuteReaderAsync(ct))
@@ -64,16 +63,17 @@ WHERE o.is_ms_shipped = 0
                     "SN" => ObjectKind.Synonym,
                     _ => ObjectKind.Procedure
                 };
-                objects.Add((r.GetInt32(0), r.GetString(1), r.GetString(2), kind));
+                objects.Add((r.GetInt32(0), r.GetString(1), r.GetString(2), kind, r.GetBoolean(4)));
             }
         }
         foreach (var o in objects)
         {
             snapshot.Objects[SchemaObject.SchemaKey(o.Kind, o.Schema, o.Name)] = new SchemaObject
             {
-                Kind = o.Kind, Schema = o.Schema, Name = o.Name
+                Kind = o.Kind, Schema = o.Schema, Name = o.Name, IsMsShipped = o.Shipped
             };
         }
+        var plain = objects.Select(o => (o.Id, o.Schema, o.Name, o.Kind)).ToList();
         var totals = objects.GroupBy(o => o.Kind).ToDictionary(g => g.Key, g => g.Count());
         snapshot.Stats.CountPhaseMs = countWatch.ElapsedMilliseconds;
         var total = objects.Count;
@@ -129,11 +129,11 @@ WHERE o.is_ms_shipped = 0
         // ---- phase 3: structural facts ------------------------------------------------------
         try
         {
-            await ReadTablesAsync(conn, snapshot, objects, progress, side, ct);
+            await ReadTablesAsync(conn, snapshot, plain, progress, side, ct);
             // sys.sequences does not exist before SQL Server 2012, and a 2008 server can hold no
             // sequence at all, so the read is skipped there instead of throwing.
-            if (snapshot.MajorVersion >= 11) await ReadSequencesAsync(conn, snapshot, objects, ct);
-            await ReadSynonymsAsync(conn, snapshot, objects, ct);
+            if (snapshot.MajorVersion >= 11) await ReadSequencesAsync(conn, snapshot, plain, ct);
+            await ReadSynonymsAsync(conn, snapshot, plain, ct);
             await ReadPermissionsAsync(conn, snapshot, ct);
             await ReadDependenciesAsync(conn, snapshot, ct);
         }

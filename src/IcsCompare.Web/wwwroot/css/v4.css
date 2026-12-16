@@ -145,7 +145,8 @@ body{
   .work{grid-template-columns:minmax(0,1fr);grid-template-rows:minmax(230px,52%) minmax(0,1fr)}
   #statusLast{display:none}
   .foot{height:auto;min-height:52px;padding:6px 12px;flex-wrap:wrap}
-  .foot .fl2{white-space:normal}
+  /* one line, shortened with an ellipsis: a wrapped second line used to fall out of the window */
+  .foot .fl2{white-space:nowrap}
 }
 
 .listband{
@@ -155,7 +156,7 @@ body{
 }
 .listband .lh{display:flex;align-items:center;gap:8px;padding:11px 14px 8px;min-width:0}
 .listband .lh .t{font-size:13px;font-weight:700;color:var(--g4-ink)}
-.listband .lh .n{font-size:11px;font-weight:600;color:var(--g4-ink-3);font-variant-numeric:tabular-nums;
+.listband .lh .n{white-space:nowrap;font-size:11px;font-weight:600;color:var(--g4-ink-3);font-variant-numeric:tabular-nums;
   background:rgba(120,132,150,.12);border-radius:20px;padding:1px 8px}
 .listband .lh .mini{height:24px;font-size:10.5px;border-radius:7px;border:1px solid var(--g4-line);
   background:rgba(255,255,255,.55);color:var(--g4-ink-2);padding:0 4px}
@@ -165,7 +166,24 @@ body{
 [data-theme="dark"] .listband .lh .mini-search{background:rgba(255,255,255,.06);color:#e8eefb}
 
 /* the type chips */
-.chips{display:flex;flex-wrap:wrap;gap:6px;padding:0 14px 10px}
+.chips{display:flex;flex-wrap:nowrap;align-items:center;gap:6px;padding:0 12px 8px;height:32px;position:relative;min-width:0}
+.chips .klist{display:flex;flex-wrap:nowrap;align-items:center;gap:5px;min-width:0;flex:1 1 auto;overflow:hidden}
+.chips .kbtn{display:none;align-items:center;gap:5px;height:22px;padding:0 8px;border-radius:8px;flex:none;
+  border:1px solid var(--g4-line);background:rgba(255,255,255,.5);color:var(--g4-ink-2);
+  font-size:10px;font-weight:700;cursor:pointer;white-space:nowrap}
+[data-theme="dark"] .chips .kbtn{background:rgba(255,255,255,.06);color:#c3cddd}
+.chips .kbtn b{font-weight:750;color:var(--g4-ink-3);font-variant-numeric:tabular-nums}
+.chips .kbtn .car{font-style:normal;font-size:9px;opacity:.6}
+.chips.collapsed .kbtn{display:inline-flex}
+.chips.collapsed .klist{display:none}
+.chips.collapsed.open .klist{
+  display:flex;flex-wrap:wrap;position:absolute;left:10px;right:10px;top:26px;z-index:26;overflow:visible;
+  padding:8px;border-radius:12px;border:1px solid var(--g4-rim);background:linear-gradient(180deg,rgba(255,255,255,.99),rgba(250,252,255,.98));
+  box-shadow:0 1px 0 rgba(255,255,255,.9) inset,0 24px 50px -22px rgba(16,24,40,.55);
+  backdrop-filter:blur(18px);-webkit-backdrop-filter:blur(18px);
+}
+[data-theme="dark"] .chips.collapsed.open .klist{background:linear-gradient(180deg,rgba(22,28,42,.99),rgba(15,20,32,.98));border-color:rgba(255,255,255,.1)}
+.chips.collapsed .kchip[data-kind=""]{display:none}
 .chips .kchip{
   display:inline-flex;align-items:center;gap:6px;height:25px;padding:0 9px;border-radius:8px;
   border:1px solid var(--g4-line);background:rgba(255,255,255,.5);color:var(--g4-ink-2);
@@ -400,7 +418,7 @@ body{
 
 /* the object title above the panes */
 .paneswrap{display:flex;flex-direction:column;gap:6px;min-height:0;min-width:0}
-.objbar{flex:0 0 auto;display:flex;align-items:baseline;gap:10px;padding:0 4px;min-width:0}
+.objbar{flex:0 0 auto;display:flex;align-items:baseline;gap:10px;padding:0;min-width:0}
 .objbar .onm{font-family:var(--mono);font-size:12.5px;font-weight:700;color:var(--g4-ink);
   overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 .objbar .okind{font-size:10px;font-weight:650;letter-spacing:.06em;text-transform:uppercase;color:var(--g4-accent);
@@ -433,7 +451,7 @@ body{
   .top .sidecard{height:42px;max-width:none;flex:1 1 150px;padding:4px 22px 4px 10px}
   .top .sidecard .cnm{font-size:11.5px}
   .top .sidecard .ccx{font-size:9px}
-  .foot .fl2{max-width:44ch}
+  .foot .fl2{max-width:none}
   .objbar .ometa{display:none}
 }
 
@@ -458,3 +476,48 @@ body{
   .foot .fleft{min-width:0}
   .foot .fl2{white-space:normal;overflow:visible;text-overflow:clip}
 }
+
+/* a row whose statement cannot be run as generated */
+.r .why.man{color:#a16207;font-weight:600;white-space:nowrap}
+[data-theme="dark"] .r .why.man{color:#e3b341}
+.syncresult .rrow .rw{color:var(--g4-ink-3);font-size:10.5px}
+
+/* the list header keeps its shape whatever the counts and the search text */
+.listband .lh{flex-wrap:nowrap}
+.listband .lh .mini-search{flex:1 1 90px;min-width:80px}
+@media (max-width:1080px){ .work{grid-template-rows:minmax(230px,56%) minmax(0,1fr)} }
+
+/* the search box gets the room the panel has left, not the last 90 pixels */
+.listband .lh .mini-search{flex:1 1 44%;min-width:110px}
+.listband .lh .mini{flex:0 0 auto}
+
+/* the list header: title, then the search takes the slack, then the count and the filter */
+.listband .lh .t{order:0}
+.listband .lh .grow{display:none}
+.listband .lh .mini-search{order:1;flex:1 1 auto;min-width:96px}
+.listband .lh .n{order:2}
+.listband .lh #filterStatus{order:3}
+
+/* The gutter: one number column, right aligned, its own space. The number used to sit against the
+   code because an older rule made the number span a grid, so "1" and "RETURN" ran together. */
+.pane .code .cl>.ln{display:block;flex:0 0 34px;width:34px;min-width:34px;padding:0 10px 0 0;
+  text-align:right;font-variant-numeric:tabular-nums;font-size:11px;line-height:inherit;
+  color:rgba(100,116,139,.85);user-select:none}
+.pane .code .cl>.tx{flex:1 1 auto;min-width:0}
+
+/* The type filter band: its own full-width row under the hero. Every kind, its own number, one row
+   at 1366 and at 1024 - nothing folded into a menu, nothing cut mid-word. */
+.chipsband{display:flex;flex-wrap:nowrap;align-items:center;gap:6px;height:auto;min-height:38px;
+  padding:7px 12px;margin:0;border-radius:14px;border:1px solid var(--g4-rim);background:var(--g4-glass);
+  backdrop-filter:blur(20px) saturate(1.5);-webkit-backdrop-filter:blur(20px) saturate(1.5);
+  box-shadow:var(--g4-shadow);position:relative;overflow-x:auto;overflow-y:hidden;flex:0 0 auto}
+.chipsband .kchip{height:24px;padding:0 9px;font-size:11px;gap:5px;white-space:nowrap}
+.chipsband .kchip b{font-size:11px}
+/* before there is anything to filter, the band is not drawn at all */
+.chipsband:empty{display:none}
+
+/* the review step: the script's own warnings, on their own line, above the options */
+.execbar .note.warn{display:block;margin-top:4px;color:#8a5a00}
+[data-theme="dark"] .execbar .note.warn{color:#fbbf24}
+.execbar .note.opt{display:block;margin-top:4px}
+.execbar .note.opt label{display:inline-flex;align-items:center;gap:6px;margin-right:8px;font-weight:650}

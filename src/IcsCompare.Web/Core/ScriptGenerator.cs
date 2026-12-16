@@ -17,6 +17,9 @@ public sealed class ScriptStatement
     public required string Text { get; init; }
     public bool Destructive { get; init; }
     public string? Note { get; init; }
+    /// <summary>Set when the statement cannot be run as generated and needs a hand on the server first.</summary>
+    public bool NeedsManualStep { get; init; }
+    public string? ManualWhy { get; init; }
     /// Schema and bare name of the object a CREATE statement would bring into being, so the
     /// pre-flight check can look it up on the target before anything runs.
     public string? Schema { get; init; }

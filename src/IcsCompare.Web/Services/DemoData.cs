@@ -8,8 +8,21 @@ namespace IcsCompare.Web.Services;
 /// </summary>
 public static class DemoData
 {
+    /// <summary>
+    /// The sample carries the shape of his real databases, so the screens are judged at the counts they
+    /// will really show: 4,024 objects, 3,269 of them procedures, 582 tables.
+    /// </summary>
     public static (DatabaseSnapshot Source, DatabaseSnapshot Target) Build()
         => (Make("SQLPROD01\\ICS", "ICS_PROD", true), Make("SQLTEST01\\ICS", "ICS_TEST", false));
+
+    private static readonly (ObjectKind Kind, int Count)[] Bulk =
+    {
+        (ObjectKind.Table, 578),
+        (ObjectKind.View, 80),
+        (ObjectKind.Procedure, 3260),
+        (ObjectKind.Function, 14),
+        (ObjectKind.Trigger, 72)
+    };
 
     private static DatabaseSnapshot Make(string server, string database, bool isSource)
     {
@@ -190,6 +203,43 @@ public static class DemoData
         snap.Stats.ReadPhaseMs = 4200;
         snap.Stats.Batches = 7;
         snap.Stats.Bytes = snap.Objects.Values.Sum(o => o.Definition?.Length ?? 0);
+        // bulk objects, the same on both sides so they land in the hidden identical set, with a few
+        // differing so the changed counts stay realistic
+        foreach (var (kind, count) in Bulk)
+        {
+            for (var i = 1; i <= count; i++)
+            {
+                var name = "BULK_" + kind.ToString().ToUpperInvariant() + "_" + i.ToString("0000");
+                var o = new SchemaObject { Kind = kind, Schema = "dbo", Name = name };
+                var changed = isSource && i % 500 == 0;
+                switch (kind)
+                {
+                    case ObjectKind.Table:
+                        o.Facets["column:ID"] = "00001|int NOT NULL";
+                        o.FacetGroups["column:ID"] = "Columns";
+                        o.Facets["column:NAME"] = changed ? "00002|nvarchar(120) NULL" : "00002|nvarchar(80) NULL";
+                        o.FacetGroups["column:NAME"] = "Columns";
+                        o.Facets["pk:PK_" + name] = "PRIMARY KEY CLUSTERED (ID)";
+                        o.FacetGroups["pk:PK_" + name] = "Keys";
+                        break;
+                    case ObjectKind.Procedure:
+                        o.SetDefinition(changed
+                            ? $"CREATE PROCEDURE [dbo].[{name}] @ID int AS\nBEGIN\n    SET NOCOUNT ON;\n    SELECT [ID], [NAME] FROM [dbo].[BULK_TABLE_0001] WHERE [ID] = @ID;\nEND"
+                            : $"CREATE PROCEDURE [dbo].[{name}] @ID int AS\nBEGIN\n    SET NOCOUNT ON;\n    SELECT [ID] FROM [dbo].[BULK_TABLE_0001] WHERE [ID] = @ID;\nEND", true);
+                        break;
+                    case ObjectKind.View:
+                        o.SetDefinition($"CREATE VIEW [dbo].[{name}] AS\nSELECT [ID], [NAME] FROM [dbo].[BULK_TABLE_0001]{(changed ? " WHERE [ID] > 0" : "")}", true);
+                        break;
+                    case ObjectKind.Function:
+                        o.SetDefinition($"CREATE FUNCTION [dbo].[{name}] (@ID int)\nRETURNS int\nAS\nBEGIN\n    RETURN @ID{(changed ? " + 1" : "")};\nEND", true);
+                        break;
+                    case ObjectKind.Trigger:
+                        o.SetDefinition($"CREATE TRIGGER [dbo].[{name}] ON [dbo].[BULK_TABLE_0001]\nAFTER INSERT\nAS\nBEGIN\n    SET NOCOUNT ON;{(changed ? "\n    PRINT 'x';" : "")}\nEND", true);
+                        break;
+                }
+                snap.Objects[o.Key] = o;
+            }
+        }
         return snap;
     }
 }

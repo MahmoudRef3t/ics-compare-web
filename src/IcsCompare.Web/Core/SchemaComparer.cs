@@ -23,6 +23,10 @@ public static class SchemaComparer
                 Name = (s ?? t)!.Name
             };
 
+            // An object the target marks as shipped and the source does not have is not a finding:
+            // it is SQL Server's own furniture. It is still read, so that a shipped object the source
+            // also has is compared instead of being called missing.
+            if (s == null && t!.IsMsShipped) continue;
             if (s == null) { diff.Status = DiffStatus.OnlyInTarget; CopyFacets(t!, diff, FacetStatus.Removed); }
             else if (t == null) { diff.Status = DiffStatus.OnlyInSource; CopyFacets(s, diff, FacetStatus.Added); }
             else if (s.Error != null || t.Error != null)

@@ -200,6 +200,8 @@ public sealed class CompareController : Controller
         _profiles.SaveSide("tgt", new SideProfile(request.Target.Server,
             request.Target.UseWindowsAuth ? "windows" : "sql", request.Target.UserName, request.Target.Database));
         var job = _jobs.Create(request.Source.Describe(), request.Target.Describe());
+        job.SourceRequest = request.Source;
+        job.TargetRequest = request.Target;
         var options = new ReadOptions
         {
             BatchSize = Math.Clamp(request.BatchSize, 10, 500),
@@ -447,12 +449,45 @@ public sealed class CompareController : Controller
         return (ordered, script);
     }
 
-    [HttpGet("api/sync/{id}")]
-    public IActionResult Sync(string id)
+    /// <summary>
+    /// What the target held before the run, keyed by object name. An ALTER is undone with this: the
+    /// statement says what the object should become, not what it was.
+    /// </summary>
+    private static IReadOnlyDictionary<string, string?> PreviousDefinitions(CompareJob? job)
     {
-        var found = SyncFor(_jobs.Get(id));
+        var map = new Dictionary<string, string?>(StringComparer.OrdinalIgnoreCase);
+        var snapshot = job?.Result?.Target ?? job?.Target;
+        if (snapshot?.Objects == null) return map;
+        foreach (var o in snapshot.Objects.Values)
+            map[o.DisplayName] = o.Definition;
+        return map;
+    }
+
+    [HttpGet("api/sync/{id}")]
+    public async Task<IActionResult> Sync(string id)
+    {
+        var job = _jobs.Get(id);
+        var found = SyncFor(job);
         if (found == null) return NotFound();
         var (ordered, script) = found.Value;
+
+        // what cannot be run as generated is decided here, before the run, by asking the target which
+        // tables hold rows. Without a reachable target nothing is marked, and the runner asks again
+        // at execution time - the check is never skipped, only deferred.
+        var manual = new Dictionary<int, string>();
+        if (job?.TargetRequest != null && !job.IsDemo)
+        {
+            try
+            {
+                var tables = ordered
+                    .Where(st => ManualSteps.IsNotNullColumnAdd(st.Text, out _))
+                    .Select(st => ManualSteps.Normalize(st.ObjectName));
+                var nonEmpty = await ManualSteps.NonEmptyTablesAsync(job.TargetRequest, tables);
+                foreach (var f in ManualSteps.Find(ordered.Select((st, i) => (i, st)), nonEmpty))
+                    manual[f.Index] = f.Why;
+            }
+            catch { }
+        }
         return Json(new
         {
             count = ordered.Count,
@@ -466,6 +501,8 @@ public sealed class CompareController : Controller
                 objectName = s.ObjectName,
                 destructive = s.Destructive,
                 note = s.Note,
+                manual = manual.ContainsKey(i),
+                manualWhy = manual.TryGetValue(i, out var why) ? why : null,
                 text = s.Text
             }),
             all = SyncRunner.BuildScript(ordered, "-- Schema Compare sync script")
@@ -526,6 +563,18 @@ public sealed class CompareController : Controller
                 }
                 outs.Add(new SyncStatementOutcome(c.Index, c.Statement.Kind, c.Statement.ObjectName, true, false, rnd.Next(6, 90), null, null));
             }
+            // the undo file is real in the sample run too: it is built from the same statements
+            var undoPath = Path.Combine(directory, $"undo-{stamp}.sql");
+            try
+            {
+                var appliedOuts = outs.Where(o => o.Ok).ToList();
+                var appliedChosen = chosen.Where(c => appliedOuts.Any(o => o.Index == c.Index)).ToList();
+                await System.IO.File.WriteAllTextAsync(undoPath, UndoScript.Render(
+                    UndoScript.Build(appliedChosen, PreviousDefinitions(job)),
+                    $"-- Schema Compare undo script (SAMPLE RUN, nothing was executed)\n-- written {DateTime.Now:yyyy-MM-dd HH:mm:ss}\n-- target: {job.TargetLabel}\n-- statements applied by the run: {appliedOuts.Count}"));
+            }
+            catch { undoPath = null!; }
+
             var log = new System.Text.StringBuilder();
             log.AppendLine("-- Schema Compare execution log (SAMPLE RUN, nothing was executed)");
             log.AppendLine("-- written: " + DateTime.Now.ToString("yyyy-MM-dd HH:mm:ss"));
@@ -549,6 +598,7 @@ public sealed class CompareController : Controller
                 failed = outs.Count(o => !o.Ok && !o.Skipped),
                 skipped = outs.Count(o => o.Skipped),
                 rollbackFile = path,
+                undoFile = undoPath,
                 logFile = logPath,
                 elapsedMs = outs.Sum(o => o.ElapsedMs),
                 failedIndex = failAt,
@@ -582,7 +632,8 @@ public sealed class CompareController : Controller
         SyncRunResult result;
         try
         {
-            result = await SyncRunner.ExecuteAsync(target, chosen, ordered, directory);
+            result = await SyncRunner.ExecuteAsync(target, chosen, ordered, directory,
+                previousDefinitions: PreviousDefinitions(job));
         }
         catch (Exception ex)
         {
@@ -597,6 +648,7 @@ public sealed class CompareController : Controller
             failed = result.Statements.Count(o => !o.Ok && !o.Skipped),
             skipped = result.Statements.Count(o => o.Skipped),
             rollbackFile = result.RollbackFile,
+            undoFile = result.UndoFile,
             logFile = result.LogFile,
             elapsedMs = result.ElapsedMs,
             failedIndex = result.FailedIndex,

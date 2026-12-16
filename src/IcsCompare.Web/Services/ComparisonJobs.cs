@@ -27,6 +27,10 @@ public sealed class CompareJob
     public ComparisonResult? Result;
     public long ReadMs, CompareMs;
     public bool IsDemo;
+    /// <summary>The connections this comparison used, kept in memory only so the plan can ask the
+    /// target what it holds (row counts for a NOT NULL column, for instance). Never written to disk.</summary>
+    public Data.ConnectionRequest? SourceRequest;
+    public Data.ConnectionRequest? TargetRequest;
     public bool Done => Phase is "done" or "error";
 }
 

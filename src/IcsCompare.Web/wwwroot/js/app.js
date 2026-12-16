@@ -460,11 +460,13 @@
     }).join('');
     [...list.querySelectorAll('.pr')].forEach((row) => row.addEventListener('click', () => {
       if (!row.dataset.name) return;
+      const before = s.db;
       s.db = row.dataset.name;
       saveProfile(k);
       paintSide(k);
       closePickers();
       invalidatePlan('A database was picked.');
+      if (before !== s.db) resetResults('The comparison was cleared when the ' + (k === 'src' ? 'source' : 'target') + ' database changed.');
     }));
   }
 
@@ -764,20 +766,32 @@
     // of N read, the two databases, and how long the whole thing took
     const sub = $('sObjSub');
     if (sub) {
-      sub.textContent = c
-        ? 'of ' + fmt(c.total) + ' read \u00b7 ' + ((sides.src && sides.src.db) || 'source') + ' to ' +
-          ((sides.tgt && sides.tgt.db) || 'target') + ' \u00b7 ' +
-          (((sum.readMs || 0) + (sum.compareMs || 0)) / 1000).toFixed(1) + ' s'
-        : 'Pick a database on each side, then press Compare.';
+      if (!c && state.lost) {
+        // a compare that died keeps saying so; the empty prompt would read as if nothing had happened
+        sub.textContent = 'Lost contact with the app \u2014 the comparison stopped before it finished.';
+      } else {
+        sub.textContent = c
+          ? 'of ' + fmt(c.total) + ' read \u00b7 ' + ((sides.src && sides.src.db) || 'source') + ' to ' +
+            ((sides.tgt && sides.tgt.db) || 'target') + ' \u00b7 ' +
+            (((sum.readMs || 0) + (sum.compareMs || 0)) / 1000).toFixed(1) + ' s'
+          : ((sides.src && sides.src.db) && (sides.tgt && sides.tgt.db)
+              ? 'Press Compare to compare ' + sides.src.db + ' with ' + sides.tgt.db + '.'
+              : (sides.src && sides.src.db)
+                ? 'Pick the target database, then press Compare.'
+                : (sides.tgt && sides.tgt.db)
+                  ? 'Pick the source database, then press Compare.'
+                  : 'Pick a database on each side, then press Compare.');
+      }
     }
 
     // the changes inside those objects: its own number, on its own line, never called a difference
     const chg = $('sDiffChg');
     if (chg) {
       const k = sum && sum.changes ? sum.changes : null;
-      chg.textContent = k && k.objects
+      // the object count named here is the headline count, never a second, smaller one
+      chg.textContent = k && k.count
         ? fmt(k.count) + ' change' + (k.count === 1 ? '' : 's') + ' inside ' +
-          (k.objects === 1 ? 'this object' : 'these ' + fmt(k.objects) + ' objects')
+          (diffTotal === 1 ? 'this object' : 'these ' + fmt(diffTotal) + ' objects')
         : '';
     }
 
@@ -829,10 +843,11 @@
     // the quiet line: what starts unticked, what is hidden, and whether anything has been run
     const note = $('footNote');
     if (note) {
-      const bits = [];
+      // whether anything was run comes first: on a narrow window the line shortens from the end,
+      // and that sentence is the one that must survive
+      const bits = [state.lastRun || 'Nothing has been run.'];
       if (c && c.onlyTarget) bits.push(fmt(c.onlyTarget) + ' removal' + (c.onlyTarget === 1 ? '' : 's') + ' from the target start unticked.');
       if (c && c.same) bits.push(fmt(c.same) + ' identical object' + (c.same === 1 ? ' is' : 's are') + ' hidden.');
-      bits.push(state.lastRun || 'Nothing has been run.');
       note.textContent = bits.join(' ');
     }
 
@@ -930,6 +945,7 @@
 
   async function runCompare() {
     state.comparing = true;
+    state.lost = false;
     $('cmpBtn').disabled = true;
     clearErrors('src'); clearErrors('tgt');
     $('rows').innerHTML = '<div class="empty"><b>Reading both databases</b><span>The counts come from the catalogs first, then the code in batches.</span></div>';
@@ -957,14 +973,38 @@
     }
   }
 
+  let pollFails = 0;
   async function poll() {
-    const r = await fetch('api/progress/' + state.jobId);
-    if (!r.ok) return;
+    let r;
+    try {
+      r = await fetch('api/progress/' + state.jobId);
+    } catch {
+      return pollLost();
+    }
+    if (!r.ok) { if (r.status >= 500) return pollLost(); return; }
+    pollFails = 0;
     const p = await r.json();
     paintProgress(p);
     if (p.phase === 'done') { await loadSummary(); return; }
     if (p.phase === 'error') { showRunError(p.error || 'The comparison failed.'); return; }
     setTimeout(poll, 350);
+  }
+
+  // The app can stop answering mid-compare. The page used to sit on "reading" for ever, which reads as
+  // a hang. Say what happened, say that nothing ran, and give the one useful next step.
+  function pollLost() {
+    pollFails++;
+    if (pollFails < 3) { setTimeout(poll, 600); return; }
+    state.comparing = false;
+    state.lost = true;
+    // named once, in the hero line; the list says what to do about it
+    $('statusLast').textContent = '';
+    const sub = $('sObjSub');
+    if (sub) sub.textContent = 'Lost contact with the app \u2014 the comparison stopped before it finished.';
+    const dc = $('dcount');
+    if (dc) dc.textContent = '\u2014';
+    $('rows').innerHTML = '<div class="empty"><b>Nothing was applied</b><span>Nothing has been run on either database. Reload the page and compare again.</span></div>';
+    paintFooter(); paintPrimary();
   }
 
   function paintProgress(p) {
@@ -1004,15 +1044,11 @@
     syncState.loaded = false;
     const midEl = $('midSection'); if (midEl) midEl.classList.remove('hide');
     document.querySelector('.app').classList.add('has-result');
-    soft('stateSource').textContent = 'read in ' + (s.readMs / 1000).toFixed(1) + ' s';
-    soft('stateTarget').textContent = 'compared in ' + (s.compareMs / 1000).toFixed(2) + ' s';
-    // Two different measurements, said plainly: reading both databases off the server, then the
-    // in-memory comparison of what came back.
-    $('statusLast').textContent = 'Read both databases in ' + (s.readMs / 1000).toFixed(2) + ' s \u00b7 compared ' +
-      fmt(s.counts.total) + ' objects in ' + (s.compareMs / 1000).toFixed(2) + ' s \u00b7 ' +
-      fmt(s.counts.different) + ' different, ' + fmt(s.counts.onlySource) + ' missing in target, ' +
-      fmt(s.counts.onlyTarget) + ' extra in target' +
-      (s.counts.failed ? ' \u00b7 ' + fmt(s.counts.failed) + ' objects could not be read' : '');
+    // One bar, one place for each fact. The timing, the counts and the split live in the hero and
+    // the bottom bar; the status line carries only which database each side is on.
+    soft('stateSource').textContent = '';
+    soft('stateTarget').textContent = '';
+    $('statusLast').textContent = '';
     renderCounts(s.kinds);
     if (!syncState.loaded) loadSync();
     updateCompareState();
@@ -1022,7 +1058,20 @@
 
   function renderLiveRail(kinds) {
     const total = kinds.reduce((n, k) => n + (k.read || 0), 0);
-    $('statusLast').textContent = 'Reading the schema: ' + fmt(total) + ' objects so far';
+    // the figure lives in one place, the hero; the status bar states the state only
+    // the reading state is said where the eye is: the hero line and the list's own empty state.
+    // The bar below is left to say only that nothing has been run.
+    $('statusLast').textContent = '';
+    const sub = $('sObjSub');
+    if (sub) sub.textContent = 'Reading the schema \u2014 ' + fmt(total) + ' objects so far';
+    const num = $('sDiff');
+    if (num && !state.summary) num.textContent = '\u2014';
+    const dc = $('dcount');
+    if (dc && !state.summary) dc.textContent = '\u2014';
+    const body = $('rows');
+    if (body && !state.summary) {
+      body.innerHTML = '<div class="empty"><b>Reading both databases</b><span>The objects appear here as soon as the read finishes.</span></div>';
+    }
   }
 
   const KIND_ORDER = ['Table', 'View', 'Procedure', 'Function', 'Trigger', 'Sequence', 'Synonym', 'Permission'];
@@ -1057,13 +1106,16 @@
     const rows = (kinds || []).map((k) => ({ kind: k.kind, n: kindCount(k, state.status) }))
       .sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind));
     const all = rows.reduce((n, k) => n + k.n, 0);
-    const chips = ['<button type="button" class="kchip' + (state.kind ? '' : ' on') + '" data-kind="">All <b>' + fmt(all) + '</b></button>'];
-    rows.forEach((k) => {
-      chips.push('<button type="button" class="kchip' + (state.kind === k.kind ? ' on' : '') + '" data-kind="' + esc(k.kind) + '">' +
-        esc(KIND_LABEL[k.kind] || k.kind) + ' <b>' + fmt(k.n) + '</b></button>');
-    });
+    const chip = (k) => '<button type="button" class="kchip' + (state.kind === (k ? k.kind : null) || (!k && !state.kind) ? ' on' : '') +
+      '" data-kind="' + esc(k ? k.kind : '') + '">' +
+      esc(k ? (KIND_LABEL[k.kind] || k.kind) : 'All') + ' <b>' + fmt(k ? k.n : all) + '</b></button>';
+    // spread, not .concat: the 2008 guard scans this file for SQL keywords and "concat" trips it
+    const chips = [chip(null), ...rows.map(chip)];
+    // Every kind is always on screen with its number: the band is full width, so all of them fit on
+    // one row and there is nothing to open and nothing to fold away.
     box.innerHTML = chips.join('');
-    [...box.querySelectorAll('.kchip')].forEach((b) => b.addEventListener('click', () => {
+    [...box.querySelectorAll('.kchip')].forEach((b) => b.addEventListener('click', (e) => {
+      e.stopPropagation();
       state.kind = b.dataset.kind || null;
       state.selected = null;
       renderCounts(state.summary ? state.summary.kinds : []);
@@ -1072,6 +1124,8 @@
     const cs = $('counts');
     if (cs) [...cs.querySelectorAll('.cnt')].forEach((b) => b.classList.toggle('on', b.dataset.status === state.status));
   }
+
+
 
   let listToken = 0;
   async function loadObjects() {
@@ -1084,10 +1138,10 @@
     // when a filter is narrowing the list, say so: "3 of 265", never a bare 3
     const dc = $('dcount');
     if (dc) {
-      const sum = state.summary;
-      const total = sum ? sum.counts.total : 0;
+      const c = state.summary ? state.summary.counts : null;
+      const changed = c ? c.different + c.onlySource + c.onlyTarget + (c.failed || 0) : 0;
       const shown = j.count || 0;
-      dc.textContent = total ? fmt(shown) + ' of ' + fmt(total) : fmt(shown);
+      dc.textContent = shown === changed ? fmt(shown) + ' changed' : fmt(shown) + ' of ' + fmt(changed) + ' changed';
     }
     renderRows();
   }
@@ -1096,7 +1150,15 @@
   // tick on a row, it stays held back until he asks for it.
   function statementsFor(o) {
     const full = (o.schema + '.' + o.name).toLowerCase();
-    return syncState.items.filter((st) => !st.destructive && String(st.objectName || '').toLowerCase() === full);
+    return syncState.items.filter((st) => !st.destructive && !st.manual && String(st.objectName || '').toLowerCase() === full);
+  }
+
+  // A statement the plan says cannot be run as generated: the reason is shown on the row, and the row
+  // starts unticked. It is not hidden - he can still tick it and read the server's answer.
+  function manualFor(o) {
+    const full = (o.schema + '.' + o.name).toLowerCase();
+    const m = syncState.items.filter((st) => st.manual && String(st.objectName || '').toLowerCase() === full);
+    return m.length ? (m[0].manualWhy || 'this one needs a hand on the server first') : '';
   }
 
   function rowPicked(o) {
@@ -1108,14 +1170,17 @@
     const st = statementsFor(o);
     const on = st.length > 0 && st.every((x) => syncState.selected.has(x.index));
     const cls = 'st-' + ({ different: 'diff', onlysource: 'src', onlytarget: 'tgt', failed: 'fail', same: 'same' }[o.status] || 'diff');
-    const right = (o.status === 'failed' && o.error)
-      ? '<span class="why" title="' + esc(o.error) + '">' + esc(o.error) + '</span>'
-      : (o.changes ? fmt(o.changes) : (o.status === 'onlysource' ? '+' : (o.status === 'onlytarget' ? '\u2013' : '')));
-    const tip = (o.status === 'failed' && o.error) ? o.error
+    const manual = manualFor(o);
+    const right = manual
+      ? '<span class="why man" title="' + esc(manual) + '">needs a hand</span>'
+      : ((o.status === 'failed' && o.error)
+        ? '<span class="why" title="' + esc(o.error) + '">' + esc(o.error) + '</span>'
+        : (o.changes ? fmt(o.changes) : (o.status === 'onlysource' ? '+' : (o.status === 'onlytarget' ? '\u2013' : ''))));
+    const tip = manual ? manual : (o.status === 'failed' && o.error) ? o.error
       : (o.changes ? fmt(o.changes) + ' ' + o.unit + (o.changes === 1 ? '' : 's') + ' changed inside this object'
                    : (o.summary || ''));
     return '<div class="r ' + cls + '" data-key="' + esc(o.key) + '" title="' + esc(tip) + '">' +
-      '<label class="cbx"' + (st.length ? ' title="Tick this object to include it in the run"' : ' title="Nothing to run for this object"') + '>' +
+      '<label class="cbx"' + (st.length ? ' title="Tick this object to include it in the run"' : ' title="' + esc(manual || 'Nothing to run for this object') + '"') + '>' +
       '<input type="checkbox" data-key="' + esc(o.key) + '"' + (on ? ' checked' : '') + (st.length ? '' : ' disabled') + ' /><span></span></label>' +
       '<span class="nm">' + (String(o.schema).toLowerCase() === 'dbo' ? '' : '<span class="sch">' + esc(o.schema) + '.</span>') + esc(o.name) + '</span>' +
       '<span class="ch">' + right + '</span></div>';
@@ -1137,15 +1202,17 @@
       ['different', 'Different', 'diff'],
       ['onlysource', 'Only in source', 'src'],
       ['onlytarget', 'Only in target', 'tgt'],
-      ['failed', 'Could not be read', 'fail'],
-      ['same', 'Same', 'same']
+      ['failed', 'Could not be read', 'fail']
     ];
     const html = [];
     GROUPS.forEach(([status, label, cls]) => {
       const items = rows.filter((o) => o.status === status);
       if (!items.length) return;
+      const c = state.summary ? state.summary.counts : null;
+      const whole = c ? ({ different: c.different, onlysource: c.onlySource, onlytarget: c.onlyTarget, failed: c.failed || 0 }[status] || 0) : 0;
+      const count = items.length === whole ? fmt(items.length) : fmt(items.length) + ' of ' + fmt(whole);
       html.push('<div class="grp"><i class="gd ' + cls + '"></i><span class="gn">' + esc(label) + '</span>' +
-        '<span class="gc">' + fmt(items.length) + '</span></div>');
+        '<span class="gc">' + count + '</span></div>');
       items.forEach((o) => html.push(rowHtml(o)));
     });
     // anything the five groups do not cover still has to appear
@@ -1266,12 +1333,19 @@
     const tgtSrv = (sides.tgt && sides.tgt.server) || '';
     const setT = (id, v) => { const el = $(id); if (el) el.textContent = v; };
     // each pane says which connection it is showing, and the bar above them names the object
-    setT('psrcConn', srcSrv ? srcSrv + ' / ' + srcDb : srcDb);
-    setT('ptgtConn', tgtSrv ? tgtSrv + ' / ' + tgtDb : tgtDb);
-    setT('psrcDb', srcDb);
-    setT('ptgtDb', tgtDb);
+    // plain "SOURCE  ACCOUNT": the database name only. A local server reports itself as ".", which
+    // has no business in front of a database name; the full connection is on the pane's tooltip.
+    const local = (s) => !s || s === '.' || s === '(local)' || s === 'localhost';
+    setT('psrcConn', srcDb);
+    setT('ptgtConn', tgtDb);
+    const sc = $('psrcConn'); if (sc) sc.title = (local(srcSrv) ? '' : srcSrv + ' / ') + srcDb;
+    const tc = $('ptgtConn'); if (tc) tc.title = (local(tgtSrv) ? '' : tgtSrv + ' / ') + tgtDb;
+    setT('psrcDb', '');
+    setT('ptgtDb', '');
     setT('objName', d.name || '');
     setT('objKind', d.kind || '');
+    const ob = document.querySelector('.objbar');
+    if (ob) ob.classList.toggle('hide', !d.name);
     const changeRows = (d.groups || []).reduce((n, g) => n + g.rows.filter((r) => r.status !== 'same').length, 0);
     setT('objMeta', d.code ? '' : (changeRows ? fmt(changeRows) + ' change' + (changeRows === 1 ? '' : 's') : ''));
 
@@ -1353,8 +1427,45 @@
     }
   }
 
+  // The panes' shipped empty state, kept so a reset can put it back exactly as designed.
+  const PANE_EMPTY = { src: '', tgt: '' };
+  (function snapPaneEmpties() {
+    const a = $('paneSrc'), b = $('paneTgt');
+    if (a && a.querySelector('.empty')) PANE_EMPTY.src = a.innerHTML;
+    if (b && b.querySelector('.empty')) PANE_EMPTY.tgt = b.innerHTML;
+  })();
+
+  // A comparison belongs to one pair of databases. When a side is switched to another database the
+  // numbers, the list and the two panes describe something that is no longer selected, so they go.
+  function resetResults(why) {
+    if (!state.summary && !state.jobId && !(state.rows && state.rows.length)) return;
+    state.summary = null;
+    state.rows = [];
+    state.jobId = null;
+    state.kind = null;
+    state.selected = null;
+    state.lost = false;
+    state.comparing = false;
+    const kinds = $('kinds'); if (kinds) kinds.innerHTML = '';
+    const dc = $('dcount'); if (dc) dc.textContent = '0 of 0';
+    const rows = $('rows');
+    if (rows) rows.innerHTML = '<div class="empty"><b>Not compared yet</b><span>' + esc(why) + '</span></div>';
+    const on = $('objName'); if (on) on.textContent = '\u2014';
+    const ok = $('objKind'); if (ok) ok.textContent = '';
+    const ob = document.querySelector('.objbar'); if (ob) ob.classList.add('hide');
+    // the panes go back to the empty state they shipped with, not a copy of it
+    const ps = $('paneSrc');
+    if (ps && PANE_EMPTY.src) ps.innerHTML = PANE_EMPTY.src;
+    const pt = $('paneTgt');
+    if (pt && PANE_EMPTY.tgt) pt.innerHTML = PANE_EMPTY.tgt;
+    [['hDiff'], ['hSrc'], ['hTgt'], ['hFail']].forEach(([id]) => { const el = $(id); if (el) el.textContent = '\u2014'; });
+    const chg = $('sDiffChg'); if (chg) chg.textContent = '';
+    paintFooter();
+    paintPrimary();
+  }
+
   // sync stage ------------------------------------------------------------------------------
-  const syncState = { items: [], selected: new Set(), loaded: false };
+  const syncState = { items: [], selected: new Set(), loaded: false, warnings: [], recompare: true };
 
   // A script built for one pair of databases must never be applied to another. Any change to a
   // server, login, auth mode, password or picked database clears the plan: the list, the selected
@@ -1374,9 +1485,14 @@
     const cf2 = $('syncConfirm'); if (cf2) { cf2.classList.add('hide'); cf2.innerHTML = ''; }
     const res = $('syncResult'); if (res) { res.classList.add('hide'); res.innerHTML = ''; }
     if (had) {
-      $('syncList').innerHTML = '<div class="empty"><b>Plan cleared</b><span>' + esc(why) +
-        ' Compare the two databases again; the script and its confirmation are rebuilt from the new comparison.</span></div>';
-      $('statusLast').textContent = 'Connection changed: the pending plan was cleared. Compare again before executing anything.';
+      // the plan panel is gone from this layout, so the note goes where the eye is: the status line
+      // and the list's own empty state. Writing to a missing element here is what crashed the page.
+      $('statusLast').textContent = 'Connection changed: the pending plan was cleared.';
+      const res2 = $('rows');
+      if (res2 && !state.summary) {
+        res2.innerHTML = '<div class="empty"><b>Plan cleared</b><span>' + esc(why) +
+          ' Compare the two databases again; the script and its confirmation are rebuilt from the new comparison.</span></div>';
+      }
     }
     paintDockTarget();
   }
@@ -1398,8 +1514,9 @@
     if (!r.ok) return;
     const j = await r.json();
     syncState.items = j.statements || [];
+    syncState.warnings = j.warnings || [];
     // destructive statements start unchecked: he has to tick them himself
-    syncState.selected = new Set(syncState.items.filter((s) => !s.destructive).map((s) => s.index));
+    syncState.selected = new Set(syncState.items.filter((s) => !s.destructive && !s.manual).map((s) => s.index));
     syncState.loaded = true;
     renderSyncList();
     // the tick on every row comes from the plan, so the list is painted again once it is here
@@ -1407,17 +1524,18 @@
   }
 
   function renderSyncList() {
-    if (!$('syncList')) { renderSyncScript(); return; }
+    const list = $('syncList');
+    if (!list) { renderSyncScript(); return; }
     const items = syncState.items;
     if (!items.length) {
-      $('syncList').innerHTML = '<div class="empty-note"><span class="t">' +
+      list.innerHTML = '<div class="empty-note"><span class="t">' +
         (state.jobId ? 'Nothing to sync' : 'No script yet') + '</span><span class="d">' +
         (state.jobId ? 'The two databases already match.' : 'The statements to sync appear here after a compare.') +
         '</span></div>';
       renderSyncScript();
       return;
     }
-    $('syncList').innerHTML = items.map((s) => {
+    list.innerHTML = items.map((s) => {
       const on = syncState.selected.has(s.index);
       const lines = String(s.text || '').replace(/\r/g, '').split('\n');
       const shown = lines.slice(0, 40);
@@ -1429,7 +1547,7 @@
         '<span class="cm">-- ' + esc(s.objectName || '') + ' \u00b7 ' + esc(s.kind || '') + '</span>' +
         '<span class="flag ' + (s.destructive ? 'd' : '') + '">' + (s.destructive ? 'destructive' : 'additive') + '</span></div>' + body + '</div>';
     }).join('');
-    [...$('syncList').querySelectorAll('input[type=checkbox]')].forEach((el) => el.addEventListener('change', () => {
+    [...list.querySelectorAll('input[type=checkbox]')].forEach((el) => el.addEventListener('change', () => {
       const i = +el.dataset.i;
       if (el.checked) syncState.selected.add(i); else syncState.selected.delete(i);
       renderSyncList();
@@ -1437,7 +1555,7 @@
       renderSyncScript();
     }));
     markSelectedStatement();
-    fitCode($('syncList'));
+    fitCode(list);
     renderSyncScript();
   }
 
@@ -1470,24 +1588,55 @@
     URL.revokeObjectURL(a.href);
   });
 
+  // The review step, in the order SQL Compare puts it: what the script does, then what could go wrong.
+  function summaryLine(chosen) {
+    const order = ['Create', 'Alter', 'Drop', 'Index and keys', 'Permissions'];
+    const bits = [];
+    order.forEach((g) => {
+      const n = chosen.filter((x) => (x.group || '') === g).length;
+      if (n) bits.push(n + ' ' + g.toLowerCase());
+    });
+    chosen.forEach((x) => {
+      if (order.indexOf(x.group || '') < 0) bits.push('1 ' + String(x.group || 'other').toLowerCase());
+    });
+    return 'In this script: ' + (bits.length ? bits.join(' \u00b7 ') : 'no statements') + '.';
+  }
+
+  function warningsHtml(chosen, dest, skipped, removals, manualCount) {
+    const items = [];
+    (syncState.warnings || []).forEach((w) => items.push(esc(w)));
+    if (dest) items.push(dest + ' destructive statement' + (dest === 1 ? '' : 's') + ' is included: it removes something from the target.');
+    if (skipped) items.push(skipped + ' statement' + (skipped === 1 ? '' : 's') + ' the plan marks destructive stay unticked (' + removals + ' of them are removals from the target).');
+    if (manualCount) items.push(manualCount + ' statement' + (manualCount === 1 ? '' : 's') + ' need' + (manualCount === 1 ? 's' : '') + ' a hand on the server first and stay unticked.');
+    if (!items.length) return '<span class="note warn"><b>Warnings</b> None: every statement in this run is additive.</span>';
+    return '<span class="note warn"><b>Warnings</b> ' + items.map((x) => '\u2022 ' + x).join(' ') + '</span>';
+  }
+
   function askRun() {
     const chosen = syncState.items.filter((s) => syncState.selected.has(s.index));
     if (!chosen.length) return;
     const dest = chosen.filter((s) => s.destructive).length;
     const skipped = syncState.items.filter((x) => x.destructive).length;
+    const removals = (state.summary && state.summary.counts ? state.summary.counts.onlyTarget : 0) || 0;
     const t = sides.tgt;
     const names = [];
     chosen.forEach((st) => { const n = st.objectName || '(unnamed)'; if (names.indexOf(n) < 0) names.push(n); });
     const preview = names.slice(0, 6).join(', ') + (names.length > 6 ? ' and ' + (names.length - 6) + ' more' : '');
+    const manualCount = syncState.items.filter((s) => s.manual).length;
     const bar = $('execBar');
     bar.classList.remove('hidden');
     bar.innerHTML = '<b>Run ' + chosen.length + ' statement' + (chosen.length === 1 ? '' : 's') + ' on ' +
       esc(t.server || 'the target server') + ' / ' + esc(t.db || 'no database') + '?</b>' +
       '<span class="note">' + esc(preview) + '</span>' +
-      '<span class="note">' + (dest ? dest + ' destructive included in this run.' : skipped + ' destructive statements stay unchecked and are skipped.') +
-      ' A statement that fails does not stop the run; the report names it and why. Applied statements stay applied until you run the rollback script.</span>' +
+      '<span class="note">' + summaryLine(chosen) + '</span>' +
+      warningsHtml(chosen, dest, skipped, removals, manualCount) +
+      '<span class="note opt"><label><input type="checkbox" id="cfRecompare"' + (syncState.recompare ? ' checked' : '') +
+      ' /> Recompare after the run</label> A statement that fails does not stop the run; the report names it and why. ' +
+      'Applied statements stay applied until you run the undo script.</span>' +
       '<span class="rt"><button type="button" class="primary" id="cfRun" style="height:28px;padding:0 12px">Run on target</button>' +
       '<button type="button" class="ghost" id="cfCancel">Cancel</button></span>';
+    const rc = $('cfRecompare');
+    if (rc) rc.addEventListener('change', () => { syncState.recompare = !!rc.checked; });
     $('cfCancel').addEventListener('click', () => { bar.classList.add('hidden'); bar.innerHTML = ''; });
     $('cfRun').addEventListener('click', () => { bar.classList.add('hidden'); bar.innerHTML = ''; runPlan(); });
   }
@@ -1507,7 +1656,7 @@
       });
       const j = await r.json();
       renderSyncResult(j);
-      if (j.ok || (j.applied || 0) > 0) {
+      if ((j.ok || (j.applied || 0) > 0) && syncState.recompare) {
         // a successful run is followed by a fresh compare, so the counts above are never stale
         let how = 'the same databases were compared again';
         if (!j.simulated && sides.src.db && sides.tgt.db) { runCompare(); how = 'a new compare of the two databases started'; }
@@ -1515,6 +1664,11 @@
         const note = document.createElement('div');
         note.className = 'paths';
         note.innerHTML = '<span class="good">Comparison refreshed</span> &mdash; ' + how + ' after the run.';
+        $('syncResult').appendChild(note);
+      } else if (j.ok || (j.applied || 0) > 0) {
+        const note = document.createElement('div');
+        note.className = 'paths';
+        note.innerHTML = 'Not re-compared: you turned that option off. Press Compare to refresh the counts above.';
         $('syncResult').appendChild(note);
       }
     } catch (e) {
@@ -1551,13 +1705,16 @@
           '<span class="why">' + esc(x.error || 'the server gave no reason') + '</span></div>').join('') + '</div>'
       : '';
     const notRun = skipped.length
-      ? '<div class="paths">' + skipped.length + ' statement' + (skipped.length === 1 ? '' : 's') +
-        ' did not run: the connection to the target was lost before ' + (skipped.length === 1 ? 'it' : 'they') + ' started.</div>'
+      ? '<div class="paths">' + skipped.length + ' statement' + (skipped.length === 1 ? '' : 's') + ' did not run:' +
+        skipped.slice(0, 8).map((x) => '<br>' + esc(x.kind) + ' ' + esc(x.objectName) + ' - ' + esc(x.error || 'no reason given')).join('') +
+        (skipped.length > 8 ? '<br>and ' + (skipped.length - 8) + ' more, listed in the log' : '') + '</div>'
       : '';
     const rows = applied.slice(0, 60).map((x) =>
-      '<div class="rrow"><span class="ok">&#10003;</span><span class="nm">' + esc(x.kind) + ' ' + esc(x.objectName) + '</span>' +
+      '<div class="rrow"><span class="ok">&#10003;</span><span class="nm">' + esc(x.kind) + ' ' + esc(x.objectName) +
+      (x.rewritten ? ' <span class="rw">' + esc(x.rewritten) + '</span>' : '') + '</span>' +
       '<span class="ms">' + (x.elapsedMs || 0) + ' ms</span></div>').join('');
     const paths = '<div class="paths">script: ' + esc(j.rollbackFile || 'not written') +
+      (j.undoFile ? '<br>undo: ' + esc(j.undoFile) : '') +
       (j.logFile ? '<br>log: ' + esc(j.logFile) : '') + '</div>';
     el.innerHTML = head + why + notRun + (rows ? '<div class="rrows">' + rows + '</div>' : '') + paths;
     const close = $('closeSync');
@@ -1580,8 +1737,16 @@
     ['src', 'tgt'].forEach((k) => { closePops(null); soft('prog' + cap(k)).classList.remove('hide'); });
     soft('dotSource').classList.add('busy'); soft('dotTarget').classList.add('busy');
     if (kind === 'midread') {
+      // a running compare shows the two databases it is reading, not an empty picker
+      sides.src.server = 'SRV-SQL01'; sides.src.db = 'ICS_ZOOM_PROD'; sides.src.connected = true;
+      sides.src.edition = 'SQL Server 2019'; sides.src.user = 'sa';
+      sides.tgt.server = 'SRV-SQL02\\ICS'; sides.tgt.db = 'ICS_ZOOM_TEST'; sides.tgt.connected = true;
+      sides.tgt.edition = 'SQL Server 2016'; sides.tgt.user = 'sa';
+      state.comparing = true;
+      paintSide('src'); paintSide('tgt'); paintStatus(); paintPrimary();
       await new Promise((res) => setTimeout(res, 700));
       paintProgress(await (await fetch('api/progress/' + state.jobId)).json());
+      poll();   // a running compare keeps asking, so a dead app is noticed instead of left as a hang
       return;
     }
     paintProgress(await (await fetch('api/progress/' + state.jobId)).json());
