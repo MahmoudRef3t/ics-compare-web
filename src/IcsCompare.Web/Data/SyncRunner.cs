@@ -311,9 +311,14 @@ SELECT LOWER(s.name + '.' + y.name) FROM sys.synonyms y JOIN sys.schemas s ON s.
             //     it comes as its own statement behind it, so the whole group fails.
             var tables = effective
                 .Where(e => ManualSteps.IsNotNullColumnAdd(e.Statement.Text, out _))
-                .Select(e => ManualSteps.Normalize(e.Statement.ObjectName));
-            var nonEmpty = await ManualSteps.NonEmptyTablesAsync(target, tables, ct);
-            var manual = ManualSteps.Find(effective.Select(e => (e.Index, e.Statement)), nonEmpty)
+                .Select(e => ManualSteps.Normalize(e.Statement.ObjectName))
+                .ToList();
+            // the probe answers "holds rows", "empty" or "unknown", and never throws: a table the
+            // catalog cannot answer for is held back rather than run blind
+            var rowStates = await ManualSteps.TableRowStatesAsync(target, tables, ct);
+            var nonEmpty = new HashSet<string>(
+                rowStates.Where(kv => kv.Value.HasRows != false).Select(kv => kv.Key), StringComparer.OrdinalIgnoreCase);
+            var manual = ManualSteps.Find(effective.Select(e => (e.Index, e.Statement)), nonEmpty, ManualSteps.UnknownReasons(rowStates))
                 .ToDictionary(f => f.Index);
 
             // Each statement runs on its own, and a statement that fails does not stop the run: it is

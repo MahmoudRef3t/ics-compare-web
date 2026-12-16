@@ -365,6 +365,23 @@ Check(ManualSteps.IsNotNullColumnAdd("ALTER TABLE [dbo].[" + manualTable + "] AD
 var nonEmpty = await ManualSteps.NonEmptyTablesAsync(syncTargetRequest, new[] { "dbo." + manualTable });
 Check(nonEmpty.Contains("dbo." + manualTable.ToLowerInvariant()), "the target says the probe table holds rows");
 
+// the probe reads the catalog, never the table: a table the catalog cannot answer for is unknown,
+// and an unknown answer must not throw out of the compare
+var rowStates = await ManualSteps.TableRowStatesAsync(syncTargetRequest,
+    new[] { "dbo." + manualTable, "dbo.SYNC_PROBE_NO_SUCH_TABLE" });
+Check(rowStates.TryGetValue("dbo." + manualTable.ToLowerInvariant(), out var knownState) && knownState.HasRows == true,
+    "the row question is answered from sys.partitions: the probe table holds rows");
+Check(rowStates.TryGetValue("dbo.sync_probe_no_such_table", out var missingState) && missingState.HasRows == null,
+    "a table the catalog cannot find comes back as unknown, never as empty");
+Check(!string.IsNullOrWhiteSpace(missingState?.Why), "and it says why it could not answer: " + (missingState?.Why ?? "nothing"));
+var unknownFindings = ManualSteps.Find(
+    new List<(int, ScriptStatement)> { (0, new ScriptStatement { Group = "Alter", ObjectName = "dbo.SYNC_PROBE_NO_SUCH_TABLE", Kind = "COLUMN",
+        Text = "ALTER TABLE [dbo].[SYNC_PROBE_NO_SUCH_TABLE] ADD [Y] INT NOT NULL;\nGO" }) },
+    new HashSet<string>(StringComparer.OrdinalIgnoreCase) { "dbo.sync_probe_no_such_table" },
+    ManualSteps.UnknownReasons(rowStates));
+Check(unknownFindings.Count == 1 && unknownFindings[0].Why.Contains("could not be checked", StringComparison.OrdinalIgnoreCase),
+    "an unknown table holds the statement back with a sentence that says the check could not be made");
+
 var notNullAdd = new ScriptStatement
 {
     Group = "Alter", ObjectName = "dbo." + manualTable, Kind = "COLUMN",

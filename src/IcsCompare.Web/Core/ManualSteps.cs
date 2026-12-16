@@ -57,7 +57,8 @@ public static class ManualSteps
     /// </summary>
     public static IReadOnlyList<Finding> Find(
         IEnumerable<(int Index, ScriptStatement Statement)> chosen,
-        IReadOnlySet<string> nonEmptyTables)
+        IReadOnlySet<string> nonEmptyTables,
+        IReadOnlyDictionary<string, string>? unknownWhy = null)
     {
         var list = chosen.ToList();
         var findings = new List<Finding>();
@@ -68,9 +69,13 @@ public static class ManualSteps
             if (!IsNotNullColumnAdd(st.Text, out var table)) continue;
             if (!nonEmptyTables.Contains(table)) continue;
             var column = ColumnNameOf(st.Text) ?? "the column";
-            findings.Add(new Finding(index, st.ObjectName,
-                $"{column} is added NOT NULL and {table} already holds rows, so the server will refuse it. " +
-                "Add it nullable or with a default, fill it, then make it NOT NULL, or run this one by hand."));
+            var why = unknownWhy != null && unknownWhy.TryGetValue(table, out var unknown)
+                ? $"{column} is added NOT NULL and {table} could not be checked for rows on the target ({unknown}), " +
+                  "so the server may refuse it. Add it nullable or with a default, fill it, then make it NOT NULL, " +
+                  "or run this one by hand."
+                : $"{column} is added NOT NULL and {table} already holds rows, so the server will refuse it. " +
+                  "Add it nullable or with a default, fill it, then make it NOT NULL, or run this one by hand.";
+            findings.Add(new Finding(index, st.ObjectName, why));
             blockedTables.Add(table);
         }
 
@@ -88,35 +93,105 @@ public static class ManualSteps
         return findings.OrderBy(f => f.Index).ToList();
     }
 
-    /// <summary>Which of these tables already hold rows, asked of the target itself.</summary>
+    /// <summary>What the catalog says about one table's rows: true, false, or null when it cannot say.</summary>
+    public sealed record TableRows(string Table, bool? HasRows, string? Why);
+
+    /// <summary>
+    /// Which of these tables already hold rows, answered from the catalog alone.
+    /// The product reads schema and never rows, and SqlGuard enforces that, so the question is put to
+    /// sys.partitions - the row count of the heap or the clustered index - rather than by selecting a
+    /// row from the table. Where the catalog cannot answer (no such table, no permission, a view) the
+    /// answer is null, "unknown", never "empty": unknown has to hold the statement back, because
+    /// running it on a table that does hold rows is what the server refuses.
+    /// </summary>
+    public static async Task<IReadOnlyDictionary<string, TableRows>> TableRowStatesAsync(
+        ConnectionRequest target, IEnumerable<string> tables, CancellationToken ct = default)
+    {
+        var wanted = tables.Select(Normalize).Where(t => t.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+        var states = new Dictionary<string, TableRows>(StringComparer.OrdinalIgnoreCase);
+        if (wanted.Count == 0) return states;
+
+        SqlConnection? conn = null;
+        try
+        {
+            conn = await SqlSession.OpenAsync(target.Build(), ct);
+        }
+        catch (Exception e)
+        {
+            // the target cannot be reached at all: every table is unknown, and the caller still gets
+            // an answer instead of an exception
+            foreach (var t in wanted) states[t] = new TableRows(t, null, "the target could not be read: " + Short(e.Message));
+            return states;
+        }
+
+        await using (conn)
+        {
+            foreach (var table in wanted)
+            {
+                var (schema, name) = Split(table);
+                if (schema == null)
+                {
+                    states[table] = new TableRows(table, null, "the table name could not be split into schema and name");
+                    continue;
+                }
+                states[table] = await ProbeAsync(conn, table, schema, name, ct);
+            }
+        }
+        return states;
+    }
+
+    /// <summary>
+    /// One probe, never throwing. Any failure here is answered as "unknown" for that one table, so a
+    /// refused or failing probe can never abort a compare or a run.
+    /// </summary>
+    private static async Task<TableRows> ProbeAsync(SqlConnection conn, string table, string schema, string name, CancellationToken ct)
+    {
+        const string sql = @"
+SELECT SUM(p.[rows])
+FROM sys.partitions AS p
+INNER JOIN sys.tables AS t ON t.[object_id] = p.[object_id]
+INNER JOIN sys.schemas AS s ON s.[schema_id] = t.[schema_id]
+WHERE s.[name] = @schema AND t.[name] = @name AND p.[index_id] IN (0, 1)";
+        try
+        {
+            SqlGuard.AssertReadOnly(sql);
+            await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 15 };
+            cmd.Parameters.AddWithValue("@schema", schema);
+            cmd.Parameters.AddWithValue("@name", name);
+            var got = await cmd.ExecuteScalarAsync(ct);
+            if (got == null || got is DBNull)
+                return new TableRows(table, null, "the catalog has no rows figure for it, so it may be a view or it may not exist");
+            var rows = Convert.ToInt64(got);
+            return rows > 0
+                ? new TableRows(table, true, null)
+                : new TableRows(table, false, null);
+        }
+        catch (Exception e)
+        {
+            return new TableRows(table, null, "the catalog could not answer: " + Short(e.Message));
+        }
+    }
+
+    /// <summary>
+    /// The tables a NOT NULL column add must be held back on: those that hold rows, and those the
+    /// catalog could not answer for. Never throws.
+    /// </summary>
     public static async Task<IReadOnlySet<string>> NonEmptyTablesAsync(
         ConnectionRequest target, IEnumerable<string> tables, CancellationToken ct = default)
     {
-        var found = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        var wanted = tables.Select(Normalize).Where(t => t.Length > 0).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
-        if (wanted.Count == 0) return found;
+        var states = await TableRowStatesAsync(target, tables, ct);
+        return new HashSet<string>(states.Where(kv => kv.Value.HasRows != false).Select(kv => kv.Key), StringComparer.OrdinalIgnoreCase);
+    }
 
-        await using var conn = await SqlSession.OpenAsync(target.Build(), ct);
-        foreach (var table in wanted)
-        {
-            var (schema, name) = Split(table);
-            if (schema == null) continue;
-            var sql = $"SELECT TOP (1) 1 FROM {Quote(schema)}.{Quote(name)}";
-            SqlGuard.AssertReadOnly(sql);
-            try
-            {
-                await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 15 };
-                var got = await cmd.ExecuteScalarAsync(ct);
-                if (got != null) found.Add(table);
-            }
-            catch (SqlException)
-            {
-                // a table that cannot be read (permissions, or gone since the compare) is treated as
-                // holding rows: refusing to run the statement is the safe answer
-                found.Add(table);
-            }
-        }
-        return found;
+    /// <summary>The reasons behind an "unknown" answer, keyed by table, for the sentence shown to the user.</summary>
+    public static IReadOnlyDictionary<string, string> UnknownReasons(IReadOnlyDictionary<string, TableRows> states)
+        => states.Where(kv => kv.Value.HasRows == null)
+                 .ToDictionary(kv => kv.Key, kv => kv.Value.Why ?? "the catalog could not answer for it", StringComparer.OrdinalIgnoreCase);
+
+    private static string Short(string message)
+    {
+        var m = (message ?? "").Replace("\r", " ").Replace("\n", " ").Trim();
+        return m.Length > 140 ? m[..140] + "..." : m;
     }
 
     private static (string? Schema, string? Name) Split(string table)

@@ -481,9 +481,12 @@ public sealed class CompareController : Controller
             {
                 var tables = ordered
                     .Where(st => ManualSteps.IsNotNullColumnAdd(st.Text, out _))
-                    .Select(st => ManualSteps.Normalize(st.ObjectName));
-                var nonEmpty = await ManualSteps.NonEmptyTablesAsync(job.TargetRequest, tables);
-                foreach (var f in ManualSteps.Find(ordered.Select((st, i) => (i, st)), nonEmpty))
+                    .Select(st => ManualSteps.Normalize(st.ObjectName))
+                    .ToList();
+                var rowStates = await ManualSteps.TableRowStatesAsync(job.TargetRequest, tables);
+                var nonEmpty = new HashSet<string>(
+                    rowStates.Where(kv => kv.Value.HasRows != false).Select(kv => kv.Key), StringComparer.OrdinalIgnoreCase);
+                foreach (var f in ManualSteps.Find(ordered.Select((st, i) => (i, st)), nonEmpty, ManualSteps.UnknownReasons(rowStates)))
                     manual[f.Index] = f.Why;
             }
             catch { }
