@@ -37,7 +37,7 @@ public sealed class SchemaObject
     {
         Definition = raw;
         Normalized = TextNormalizer.Normalize(raw, ignoreFormatting);
-        Hash = TextNormalizer.Hash(Normalized);
+        Hash = TextNormalizer.Hash(ignoreFormatting ? TextNormalizer.Flatten(raw) : Normalized);
         Facets["definition"] = Normalized;
         FacetGroups["definition"] = "Definition";
     }
@@ -128,6 +128,7 @@ public sealed class ComparisonResult
 
 public static class TextNormalizer
 {
+    /// Line structure kept, runs of spaces collapsed outside string literals. Used for display and diffing.
     public static string Normalize(string text, bool ignoreFormatting)
     {
         if (string.IsNullOrEmpty(text)) return "";
@@ -137,8 +138,7 @@ public static class TextNormalizer
         var blank = 0;
         foreach (var raw in lines)
         {
-            var line = raw.TrimEnd();
-            if (ignoreFormatting) line = line.TrimStart();
+            var line = ignoreFormatting ? Collapse(raw) : raw.TrimEnd();
             if (ignoreFormatting && line.Length == 0)
             {
                 if (++blank > 1) continue;
@@ -147,6 +147,55 @@ public static class TextNormalizer
             sb.Append(line).Append('\n');
         }
         return sb.ToString().TrimEnd('\n');
+    }
+
+    /// Everything collapsed to single spaces outside string literals, newlines included.
+    /// Two modules that differ only in layout produce the same key.
+    public static string Flatten(string text)
+    {
+        if (string.IsNullOrEmpty(text)) return "";
+        var s = text.Replace("\r\n", "\n").Replace('\r', '\n');
+        var sb = new StringBuilder(s.Length);
+        bool inLiteral = false;
+        bool pendingSpace = false;
+        foreach (var c in s)
+        {
+            if (inLiteral)
+            {
+                sb.Append(c);
+                if (c == '\'') inLiteral = false;
+                continue;
+            }
+            if (c == '\'') { if (pendingSpace && sb.Length > 0) sb.Append(' '); pendingSpace = false; sb.Append(c); inLiteral = true; continue; }
+            if (char.IsWhiteSpace(c)) { pendingSpace = true; continue; }
+            if (pendingSpace && sb.Length > 0) sb.Append(' ');
+            pendingSpace = false;
+            sb.Append(c);
+        }
+        return sb.ToString();
+    }
+
+    private static string Collapse(string line)
+    {
+        line = line.Trim();
+        var sb = new StringBuilder(line.Length);
+        bool inLiteral = false;
+        bool pendingSpace = false;
+        foreach (var c in line)
+        {
+            if (inLiteral)
+            {
+                sb.Append(c);
+                if (c == '\'') inLiteral = false;
+                continue;
+            }
+            if (c == '\'') { if (pendingSpace && sb.Length > 0) sb.Append(' '); pendingSpace = false; sb.Append(c); inLiteral = true; continue; }
+            if (char.IsWhiteSpace(c)) { pendingSpace = true; continue; }
+            if (pendingSpace && sb.Length > 0) sb.Append(' ');
+            pendingSpace = false;
+            sb.Append(c);
+        }
+        return sb.ToString();
     }
 
     public static string Hash(string normalized)

@@ -1,0 +1,308 @@
+using System.Diagnostics;
+using System.Text;
+using System.Text.Json;
+using IcsCompare.Web.Core;
+using IcsCompare.Web.Data;
+using Microsoft.Data.SqlClient;
+
+var masterCs = Environment.GetEnvironmentVariable("MSSQL_CS");
+if (string.IsNullOrWhiteSpace(masterCs))
+{
+    Console.Error.WriteLine("MSSQL_CS is not set. It must point at a SQL Server master database.");
+    return 2;
+}
+
+var root = FindRoot();
+var sourceDb = "CompareSource";
+var targetDb = "CompareTarget";
+var failures = new List<string>();
+
+Console.WriteLine("Schema Compare harness");
+Console.WriteLine("repo root: " + root);
+
+CreateDatabase(masterCs, sourceDb);
+CreateDatabase(masterCs, targetDb);
+var srcCs = WithDatabase(masterCs, sourceDb);
+var tgtCs = WithDatabase(masterCs, targetDb);
+
+RunScript(srcCs, Path.Combine(root, "tests/sql/fixture-source.sql"), failures);
+RunScript(srcCs, Path.Combine(root, "tests/sql/fixture-bulk.sql"), failures);
+RunScript(tgtCs, Path.Combine(root, "tests/sql/fixture-target.sql"), failures);
+RunScript(tgtCs, Path.Combine(root, "tests/sql/fixture-bulk.sql"), failures);
+
+var reader = new SchemaReader(new ReadOptions { BatchSize = 100, MaxParallel = 4 });
+var sw = Stopwatch.StartNew();
+var srcTask = reader.ReadAsync(srcCs, "source", null, CancellationToken.None);
+var tgtTask = reader.ReadAsync(tgtCs, "target", null, CancellationToken.None);
+await Task.WhenAll(srcTask, tgtTask);
+var source = await srcTask;
+var target = await tgtTask;
+sw.Stop();
+
+Console.WriteLine($"counts {source.Stats.CountPhaseMs} ms / {target.Stats.CountPhaseMs} ms");
+Console.WriteLine($"read   {source.Stats.ReadPhaseMs} ms / {target.Stats.ReadPhaseMs} ms");
+
+var catalogProcedures = Scalar(srcCs, "SELECT COUNT(*) FROM sys.procedures WHERE is_ms_shipped = 0");
+var catalogTables = Scalar(srcCs, "SELECT COUNT(*) FROM sys.tables WHERE is_ms_shipped = 0");
+Check(source.CountOf(ObjectKind.Procedure) == catalogProcedures,
+    $"procedure count matches the catalog ({source.CountOf(ObjectKind.Procedure)} vs {catalogProcedures})");
+Check(source.CountOf(ObjectKind.Table) == catalogTables,
+    $"table count matches the catalog ({source.CountOf(ObjectKind.Table)} vs {catalogTables})");
+
+var result = SchemaComparer.Compare(source, target);
+
+var expected = new (ObjectKind Kind, string Schema, string Name, DiffStatus Status)[]
+{
+    (ObjectKind.Procedure, "dbo", "SP_ISSUE_SAVE", DiffStatus.Different),
+    (ObjectKind.Procedure, "dbo", "SP_WS_ONLY", DiffStatus.Same),
+    (ObjectKind.Procedure, "dbo", "SP_CASE_LITERAL", DiffStatus.Different),
+    (ObjectKind.Procedure, "dbo", "SP_ONLY_SOURCE", DiffStatus.OnlyInSource),
+    (ObjectKind.Procedure, "dbo", "SP_ONLY_TARGET", DiffStatus.OnlyInTarget),
+    (ObjectKind.Procedure, "dbo", "إجراء_عربي", DiffStatus.Different),
+    (ObjectKind.Procedure, "dbo", "SP_BIG", DiffStatus.Same),
+    (ObjectKind.Table, "dbo", "ST_ISSUE", DiffStatus.Different),
+    (ObjectKind.Table, "dbo", "ST_NEWTBL", DiffStatus.OnlyInSource),
+    (ObjectKind.View, "dbo", "V_ST_ISSUE", DiffStatus.Different),
+    (ObjectKind.View, "hr", "V_EMP_LIST", DiffStatus.OnlyInTarget),
+    (ObjectKind.Function, "dbo", "FN_EMP_TVF", DiffStatus.OnlyInSource),
+    (ObjectKind.Function, "dbo", "FN_ISSUE_TOTAL", DiffStatus.Same),
+    (ObjectKind.Trigger, "dbo", "TR_ST_ISSUE_AUD", DiffStatus.OnlyInSource),
+    (ObjectKind.Sequence, "dbo", "SEQ_DOC", DiffStatus.Different),
+    (ObjectKind.Synonym, "dbo", "SYN_EMP", DiffStatus.Same),
+};
+
+foreach (var e in expected)
+{
+    var key = SchemaObject.SchemaKey(e.Kind, e.Schema, e.Name);
+    var found = result.Objects.FirstOrDefault(o => o.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
+    if (found == null) failures.Add($"missing from the comparison: {e.Kind} {e.Schema}.{e.Name}");
+    else if (found.Status != e.Status) failures.Add($"{e.Kind} {e.Schema}.{e.Name}: expected {e.Status}, got {found.Status}");
+}
+Check(failures.Count == 0, "all expected object statuses are correct");
+
+var issue = result.Objects.First(o => o.Kind == ObjectKind.Table && o.Name == "ST_ISSUE");
+ExpectFacet(issue, "column:AMOUNT", FacetStatus.Changed);
+ExpectFacet(issue, "column:ISSUE_DATE", FacetStatus.Changed);
+ExpectFacet(issue, "column:VISA_NO", FacetStatus.Added);
+ExpectFacet(issue, "column:OLD_FLAG", FacetStatus.Removed);
+ExpectFacet(issue, "index:IX_ST_ISSUE_EMP", FacetStatus.Changed);
+ExpectFacet(issue, "check:CK_ST_ISSUE_AMT", FacetStatus.Changed);
+
+var arabic = result.Objects.First(o => o.Name == "إجراء_عربي");
+Check(arabic.Status == DiffStatus.Different, "Arabic-named procedure is compared and reported as different");
+
+var options = new ScriptOptions { IncludeDestructive = false, TargetSupportsCreateOrAlter = target.MajorVersion >= 13 };
+var pass1 = ScriptGenerator.Generate(result, options);
+Console.WriteLine($"pass 1: {pass1.Count} statements, {pass1.DestructiveExcluded.Count} destructive excluded");
+var applied1 = Apply(tgtCs, pass1, failures);
+
+var after1 = await ReadTarget();
+var result2 = SchemaComparer.Compare(source, after1);
+var remaining = result2.Objects.Where(o => o.Status != DiffStatus.Same).ToList();
+Check(remaining.All(o => o.Name is "SP_ONLY_TARGET" or "V_EMP_LIST" or "ST_ISSUE"),
+    "after pass 1 the only differences left are the destructive ones");
+
+var issue2 = result2.Objects.First(o => o.Kind == ObjectKind.Table && o.Name == "ST_ISSUE");
+Check(issue2.Facets.All(f => f.Name is "column:AMOUNT" or "column:OLD_FLAG"),
+    "after pass 1 the only table differences left are the two destructive ones");
+
+var pass2 = ScriptGenerator.Generate(result2, new ScriptOptions
+{
+    IncludeDestructive = true,
+    TargetSupportsCreateOrAlter = target.MajorVersion >= 13
+});
+Console.WriteLine($"pass 2: {pass2.Count} statements");
+var applied2 = Apply(tgtCs, pass2, failures);
+
+var after2 = await ReadTarget();
+var result3 = SchemaComparer.Compare(source, after2);
+var finalDiffs = result3.Objects.Where(o => o.Status != DiffStatus.Same).ToList();
+Check(finalDiffs.Count == 0,
+    finalDiffs.Count == 0
+        ? "after the script the second compare is clean"
+        : "after the script the compare is still not clean: " + string.Join(", ", finalDiffs.Take(10).Select(d => d.DisplayName + " " + d.Status)));
+
+var report = BuildReport();
+Console.WriteLine();
+Console.WriteLine(report);
+Directory.CreateDirectory(Path.Combine(root, "report"));
+File.WriteAllText(Path.Combine(root, "report/report.md"), report);
+File.WriteAllText(Path.Combine(root, "report/report.json"), JsonSerializer.Serialize(new
+{
+    source = new { source.Database, source.MajorVersion, counts = source.Stats.CountPhaseMs, read = source.Stats.ReadPhaseMs, objects = source.Objects.Count },
+    target = new { target.Database, target.MajorVersion, counts = target.Stats.CountPhaseMs, read = target.Stats.ReadPhaseMs, objects = target.Objects.Count },
+    compareMs = result.CompareMs,
+    counts = new { result.Counts.Same, result.Counts.Different, result.Counts.OnlyInSource, result.Counts.OnlyInTarget, result.Counts.Failed },
+    pass1 = new { statements = pass1.Count, destructiveExcluded = pass1.DestructiveExcluded.Count, applied = applied1, remaining = remaining.Count },
+    pass2 = new { statements = pass2.Count, applied = applied2, remaining = finalDiffs.Count },
+    warnings = pass1.Warnings,
+    failures
+}, new JsonSerializerOptions { WriteIndented = true }));
+
+Console.WriteLine(failures.Count == 0 ? "RESULT: PASS" : "RESULT: FAIL");
+return failures.Count == 0 ? 0 : 1;
+
+string BuildReport()
+{
+    var sb = new StringBuilder();
+    sb.AppendLine("# Schema Compare engine report");
+    sb.AppendLine();
+    sb.AppendLine($"Generated {DateTime.UtcNow:yyyy-MM-dd HH:mm} UTC on SQL Server {source.MajorVersion}.0.");
+    sb.AppendLine();
+    sb.AppendLine("## Read");
+    sb.AppendLine();
+    sb.AppendLine("| | Source | Target |");
+    sb.AppendLine("| --- | --- | --- |");
+    sb.AppendLine($"| Objects | {source.Objects.Count} | {target.Objects.Count} |");
+    sb.AppendLine($"| Counts phase | {source.Stats.CountPhaseMs} ms | {target.Stats.CountPhaseMs} ms |");
+    sb.AppendLine($"| Definitions phase | {source.Stats.ReadPhaseMs} ms | {target.Stats.ReadPhaseMs} ms |");
+    sb.AppendLine($"| Batches | {source.Stats.Batches} | {target.Stats.Batches} |");
+    sb.AppendLine($"| Failed objects | {source.Stats.ObjectsFailed} | {target.Stats.ObjectsFailed} |");
+    sb.AppendLine($"| Code read | {source.Stats.Bytes / 1024} KB | {target.Stats.Bytes / 1024} KB |");
+    sb.AppendLine();
+    sb.AppendLine("## Counts by type");
+    sb.AppendLine();
+    sb.AppendLine("| Type | Source | Target | Same | Different | Only in source | Only in target | Failed |");
+    sb.AppendLine("| --- | --- | --- | --- | --- | --- | --- | --- |");
+    foreach (var kind in Enum.GetValues<ObjectKind>())
+    {
+        var s = source.CountOf(kind);
+        var t = target.CountOf(kind);
+        if (s == 0 && t == 0) continue;
+        var c = result.For(kind);
+        sb.AppendLine($"| {kind} | {s} | {t} | {c.Same} | {c.Different} | {c.OnlyInSource} | {c.OnlyInTarget} | {c.Failed} |");
+    }
+    sb.AppendLine();
+    sb.AppendLine($"Compare phase: {result.CompareMs} ms.");
+    sb.AppendLine();
+    sb.AppendLine("## The script fixes the target");
+    sb.AppendLine();
+    sb.AppendLine($"- Pass 1, destructive statements excluded: {pass1.Count} statements applied, {applied1} ran without error, {pass1.DestructiveExcluded.Count} destructive statements held back.");
+    sb.AppendLine($"- After pass 1, {remaining.Count} differences remain, and they are the destructive ones by design.");
+    sb.AppendLine($"- Pass 2, destructive included: {pass2.Count} statements applied, {applied2} ran without error.");
+    sb.AppendLine($"- After pass 2, {finalDiffs.Count} differences remain.");
+    sb.AppendLine();
+    if (pass1.Warnings.Count > 0)
+    {
+        sb.AppendLine("## Warnings from the generator");
+        sb.AppendLine();
+        foreach (var w in pass1.Warnings) sb.AppendLine("- " + w);
+        sb.AppendLine();
+    }
+    sb.AppendLine("## Checks");
+    sb.AppendLine();
+    if (failures.Count == 0) sb.AppendLine("- All checks passed.");
+    else foreach (var f in failures) sb.AppendLine("- FAILED: " + f);
+    sb.AppendLine();
+    sb.AppendLine(failures.Count == 0 ? "**RESULT: PASS**" : "**RESULT: FAIL**");
+    return sb.ToString();
+}
+
+void Check(bool ok, string message)
+{
+    if (!ok) failures.Add(message);
+    Console.WriteLine((ok ? "  ok   " : "  FAIL ") + message);
+}
+
+void ExpectFacet(ObjectDiff d, string facet, FacetStatus status)
+{
+    var f = d.Facets.FirstOrDefault(x => x.Name.Equals(facet, StringComparison.OrdinalIgnoreCase));
+    if (f == null) failures.Add($"table difference missing: {facet}");
+    else if (f.Status != status) failures.Add($"{facet}: expected {status}, got {f.Status}");
+    else Console.WriteLine($"  ok   {facet} reported as {status}");
+}
+
+async Task<DatabaseSnapshot> ReadTarget()
+{
+    var r = new SchemaReader(new ReadOptions { BatchSize = 100, MaxParallel = 4 });
+    return await r.ReadAsync(tgtCs, "target", null, CancellationToken.None);
+}
+
+static string FindRoot()
+{
+    var dir = new DirectoryInfo(AppContext.BaseDirectory);
+    while (dir != null && !Directory.Exists(Path.Combine(dir.FullName, "tests/sql"))) dir = dir.Parent;
+    return dir?.FullName ?? throw new InvalidOperationException("Repository root not found.");
+}
+
+static void CreateDatabase(string masterCs, string name)
+{
+    using var conn = new SqlConnection(masterCs);
+    conn.Open();
+    using var cmd = new SqlCommand($@"
+IF DB_ID(N'{name}') IS NOT NULL
+BEGIN
+    ALTER DATABASE [{name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+    DROP DATABASE [{name}];
+END
+CREATE DATABASE [{name}];", conn);
+    cmd.ExecuteNonQuery();
+}
+
+static string WithDatabase(string cs, string db)
+{
+    var b = new SqlConnectionStringBuilder(cs) { InitialCatalog = db };
+    return b.ConnectionString;
+}
+
+static void RunScript(string cs, string path, List<string> failures)
+{
+    if (!File.Exists(path)) { failures.Add("fixture not found: " + path); return; }
+    var text = File.ReadAllText(path);
+    using var conn = new SqlConnection(cs);
+    conn.Open();
+    foreach (var batch in SplitBatches(text))
+    {
+        if (string.IsNullOrWhiteSpace(batch)) continue;
+        using var cmd = new SqlCommand(batch, conn) { CommandTimeout = 300 };
+        cmd.ExecuteNonQuery();
+    }
+}
+
+static int Apply(string cs, SyncScript script, List<string> failures)
+{
+    var order = new[] { "Drop", "Create", "Alter", "Index and keys", "Permissions" };
+    int ok = 0;
+    using var conn = new SqlConnection(cs);
+    conn.Open();
+    foreach (var group in order)
+    {
+        foreach (var st in script.Statements.Where(s => s.Group == group))
+        {
+            try
+            {
+                using var cmd = new SqlCommand(st.Text, conn) { CommandTimeout = 300 };
+                cmd.ExecuteNonQuery();
+                ok++;
+            }
+            catch (Exception ex)
+            {
+                failures.Add($"{st.Group} / {st.ObjectName}: {ex.Message}");
+            }
+        }
+    }
+    return ok;
+}
+
+static IEnumerable<string> SplitBatches(string text)
+{
+    var sb = new StringBuilder();
+    foreach (var line in text.Replace("\r\n", "\n").Split('\n'))
+    {
+        if (line.Trim().Equals("GO", StringComparison.OrdinalIgnoreCase))
+        {
+            yield return sb.ToString();
+            sb.Clear();
+        }
+        else sb.AppendLine(line);
+    }
+    if (sb.Length > 0) yield return sb.ToString();
+}
+
+static int Scalar(string cs, string sql)
+{
+    using var conn = new SqlConnection(cs);
+    conn.Open();
+    using var cmd = new SqlCommand(sql, conn);
+    return Convert.ToInt32(cmd.ExecuteScalar());
+}

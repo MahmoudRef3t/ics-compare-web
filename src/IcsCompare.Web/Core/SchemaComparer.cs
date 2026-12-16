@@ -23,8 +23,8 @@ public static class SchemaComparer
                 Name = (s ?? t)!.Name
             };
 
-            if (s == null) diff.Status = DiffStatus.OnlyInTarget;
-            else if (t == null) diff.Status = DiffStatus.OnlyInSource;
+            if (s == null) { diff.Status = DiffStatus.OnlyInTarget; CopyFacets(t!, diff, FacetStatus.Removed); }
+            else if (t == null) { diff.Status = DiffStatus.OnlyInSource; CopyFacets(s, diff, FacetStatus.Added); }
             else if (s.Error != null || t.Error != null)
             {
                 diff.Status = DiffStatus.Failed;
@@ -62,6 +62,22 @@ public static class SchemaComparer
         ObjectKind.Synonym => 6,
         _ => 7
     };
+
+    /// One-sided objects still carry their facets, so the grid and the script generator work the same way.
+    private static void CopyFacets(SchemaObject from, ObjectDiff diff, FacetStatus status)
+    {
+        foreach (var f in from.Facets)
+        {
+            diff.Facets.Add(new FacetDiff
+            {
+                Group = from.FacetGroups.GetValueOrDefault(f.Key) ?? "Other",
+                Name = f.Key,
+                SourceText = status == FacetStatus.Added ? f.Value : null,
+                TargetText = status == FacetStatus.Removed ? f.Value : null,
+                Status = status
+            });
+        }
+    }
 
     private static DiffStatus CompareObject(SchemaObject s, SchemaObject t, ObjectDiff diff)
     {

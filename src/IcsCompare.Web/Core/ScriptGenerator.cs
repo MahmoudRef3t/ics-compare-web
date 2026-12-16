@@ -286,10 +286,14 @@ public static class ScriptGenerator
     {
         if (d.Status == DiffStatus.OnlyInTarget)
         {
+            var parts = d.Name.Split('|');
+            var revoke = parts.Length >= 4
+                ? "REVOKE " + parts[0] + " ON " + parts[1] + " TO [" + parts[2].Replace("]", "]]") + "];\nGO"
+                : "REVOKE " + d.Name + ";\nGO";
             Add(script, new ScriptStatement
             {
                 Group = "Permissions", ObjectName = d.DisplayName, Kind = "PERMISSION",
-                Text = $"REVOKE {d.Name};\nGO", Destructive = true, Note = "permission exists only on the target"
+                Text = revoke, Destructive = true, Note = "permission exists only on the target"
             }, options);
             return;
         }

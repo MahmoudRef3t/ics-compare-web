@@ -1,0 +1,72 @@
+name: measure
+
+# Runs the engine against a real SQL Server on a real runner and reports measured numbers.
+# The database password is generated inside the job and never written to the repository.
+
+on:
+  push:
+    branches: [ main ]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write
+
+jobs:
+  measure:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+
+      - name: Measure against a real SQL Server
+        run: |
+          set -euo pipefail
+          PW="$(openssl rand -hex 16)Aa1!"
+          CS="Server=127.0.0.1,1433;Database=master;User Id=sa;Password=${PW};TrustServerCertificate=true;Encrypt=true;Connect Timeout=60"
+          docker run -d --name mssql -p 1433:1433 \
+            -e ACCEPT_EULA=Y \
+            -e MSSQL_SA_PASSWORD="$PW" \
+            -e MSSQL_PID=Developer \
+            mcr.microsoft.com/mssql/server:2022-latest
+
+          for i in $(seq 1 60); do
+            if docker exec mssql bash -c 'test -x /opt/mssql-tools18/bin/sqlcmd'; then break; fi
+            sleep 2
+          done
+
+          ready=0
+          for i in $(seq 1 60); do
+            if docker exec mssql /opt/mssql-tools18/bin/sqlcmd -S localhost -U sa -P "$PW" -C -Q "SELECT 1" >/dev/null 2>&1; then
+              ready=1; echo "SQL Server ready after $((i*3))s"; break
+            fi
+            sleep 3
+          done
+          if [ "$ready" != "1" ]; then echo "SQL Server did not start"; docker logs mssql | tail -40; exit 1; fi
+
+          dotnet build -c Release --nologo
+          MSSQL_CS="$CS" dotnet run --project tests/IcsCompare.Harness -c Release --no-build | tee report-console.txt
+
+      - name: Upload the report
+        if: always()
+        uses: actions/upload-artifact@v4
+        with:
+          name: engine-report
+          path: |
+            report/report.md
+            report/report.json
+            report-console.txt
+
+      - name: Post the report as an issue
+        if: always()
+        env:
+          GH_TOKEN: ${{ secrets.GITHUB_TOKEN }}
+        run: |
+          if [ -f report/report.md ]; then
+            gh issue create --title "Engine report $(date -u +%Y-%m-%dT%H:%MZ)" --body-file report/report.md
+          else
+            echo "No report was produced."
+          fi
