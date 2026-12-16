@@ -223,3 +223,13 @@ body{background:var(--g-field) fixed !important;background-color:#dbe3f1 !import
 /* one more object in the list: the panes give up the last few pixels */
 .low{flex:0 0 168px !important}
 @media (max-width:1120px){ .low{flex:0 0 162px !important} }
+
+/* a row whose read failed carries the reader's reason, and the pane repeats it */
+.r{grid-template-columns:18px minmax(0,1fr) auto auto}
+.r .c2{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;justify-self:end;padding-left:10px}
+.r .why{font-size:10.5px;font-weight:600;color:#b42318}
+[data-theme="dark"] .r .why{color:#fda29b}
+.empty-note.bad .t{color:#b42318}
+[data-theme="dark"] .empty-note.bad .t{color:#fda29b}
+.empty-note.bad .d{font-family:var(--g-mono);font-size:10.5px;color:#7a2a20;max-width:340px}
+[data-theme="dark"] .empty-note.bad .d{color:#f3b6ae}

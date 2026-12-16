@@ -11,7 +11,7 @@
   const facetClass = (s) => ({ same: 'same', changed: 'diff', added: 'src', removed: 'tgt' }[s] || 'same');
   const facetLabel = (s) => ({ same: 'Same', changed: 'Changed', added: 'Added', removed: 'Removed' }[s] || s);
 
-  const state = { jobId: null, kind: null, status: 'all', q: '', selected: null, selectedObj: null, showAll: false, script: null, scriptGroup: null };
+  const state = { jobId: null, kind: null, status: 'differences', q: '', selected: null, selectedObj: null, showAll: false, script: null, scriptGroup: null };
 
   const sides = {
     src: { name: 'Source', server: '', auth: 'sql', user: '', pass: '', storedPass: false, dbs: [], db: '', connected: false, edition: '' },
@@ -485,25 +485,33 @@
     const sum = state.summary;
     const dash = '&mdash;';
     $('sObj').innerHTML = sum ? fmt(sum.counts.total) : dash;
-    $('sObjSub').textContent = sum ? 'target ' + fmt(sum.counts.total - sum.counts.onlySource) : '';
-    $('sDiff').innerHTML = sum ? fmt(sum.counts.different + sum.counts.onlySource + sum.counts.onlyTarget) : dash;
-    $('sDiffSub').textContent = sum ? (sum.counts.different + ' changed \u00b7 ' + sum.counts.onlySource + ' missing \u00b7 ' + sum.counts.onlyTarget + ' extra') : '';
+    $('sObjSub').textContent = sum
+      ? 'target ' + fmt(sum.counts.total - sum.counts.onlySource) +
+        (sum.counts.failed ? ' \u00b7 ' + fmt(sum.counts.failed) + ' could not be read' : '')
+      : '';
+    // One number for "differences", and its parts add up to it: changed + missing + extra + unread.
+    const diffTotal = sum ? sum.counts.different + sum.counts.onlySource + sum.counts.onlyTarget + (sum.counts.failed || 0) : 0;
+    $('sDiff').innerHTML = sum ? fmt(diffTotal) : dash;
+    $('sDiffSub').textContent = sum
+      ? (sum.counts.different + ' changed \u00b7 ' + sum.counts.onlySource + ' missing \u00b7 ' + sum.counts.onlyTarget + ' extra' +
+         (sum.counts.failed ? ' \u00b7 ' + sum.counts.failed + ' could not be read' : ''))
+      : '';
     const destructive = syncState.items.filter((x) => x.destructive).length;
     $('sStmt').innerHTML = sum ? fmt(syncState.selected.size) : dash;
     $('sStmtSub').textContent = sum
       ? (destructive ? destructive + ' destructive held back \u00b7 ' + (syncState.items.length) + ' in the script'
                      : syncState.items.length + ' in the script')
       : '';
-    const ar = $('ar-n'); if (ar) ar.innerHTML = sum ? fmt(sum.counts.different + sum.counts.onlySource + sum.counts.onlyTarget) : dash;
-    const dc = $('dcount'); if (dc) dc.innerHTML = sum ? fmt(sum.counts.different + sum.counts.onlySource + sum.counts.onlyTarget) : '0';
+    const ar = $('ar-n'); if (ar) ar.innerHTML = sum ? fmt(diffTotal) : dash;
     const strip = $('strip');
     if (strip) {
       strip.classList.remove('hidden');
       if (sum) {
-        const c = sum.counts.different, m = sum.counts.onlySource, e = sum.counts.onlyTarget;
-        const tot = Math.max(1, c + m + e);
-        const a = (c * 100 / tot).toFixed(2), b = ((c + m) * 100 / tot).toFixed(2);
-        strip.style.background = 'linear-gradient(90deg,#f9b44b 0 ' + a + '%,#f47166 ' + a + '% ' + b + '%,#c3ccd9 ' + b + '% 100%)';
+        const c = sum.counts.different, m = sum.counts.onlySource, e = sum.counts.onlyTarget, f = sum.counts.failed || 0;
+        const tot = Math.max(1, c + m + e + f);
+        const a = (c * 100 / tot).toFixed(2), b = ((c + m) * 100 / tot).toFixed(2), d2 = ((c + m + e) * 100 / tot).toFixed(2);
+        strip.style.background = 'linear-gradient(90deg,#f9b44b 0 ' + a + '%,#f47166 ' + a + '% ' + b +
+          '%,#c3ccd9 ' + b + '% ' + d2 + '%,#b42318 ' + d2 + '% 100%)';
       } else {
         strip.style.background = 'rgba(120,132,150,.18)';
       }
@@ -658,9 +666,13 @@
     document.querySelector('.app').classList.add('has-result');
     soft('stateSource').textContent = 'read in ' + (s.readMs / 1000).toFixed(1) + ' s';
     soft('stateTarget').textContent = 'compared in ' + (s.compareMs / 1000).toFixed(2) + ' s';
-    $('statusLast').textContent = 'Comparison finished in ' + (s.compareMs / 1000).toFixed(2) + ' s \u00b7 ' +
+    // Two different measurements, said plainly: reading both databases off the server, then the
+    // in-memory comparison of what came back.
+    $('statusLast').textContent = 'Read both databases in ' + (s.readMs / 1000).toFixed(2) + ' s \u00b7 compared ' +
+      fmt(s.counts.total) + ' objects in ' + (s.compareMs / 1000).toFixed(2) + ' s \u00b7 ' +
       fmt(s.counts.different) + ' different, ' + fmt(s.counts.onlySource) + ' missing in target, ' +
-      fmt(s.counts.onlyTarget) + ' extra in target';
+      fmt(s.counts.onlyTarget) + ' extra in target' +
+      (s.counts.failed ? ' \u00b7 ' + fmt(s.counts.failed) + ' objects could not be read' : '');
     renderCounts(s.kinds);
     if (!syncState.loaded) loadSync();
     updateCompareState();
@@ -691,6 +703,8 @@
     const r = await fetch('api/objects/' + state.jobId + '?' + params);
     const j = await r.json();
     if (token !== listToken) return;
+    const dc = $('dcount');
+    if (dc) dc.textContent = fmt(j.count || 0);
     if (!j.items.length) {
       $('rows').innerHTML = '<div class="empty"><b>Nothing here</b><span>No object of this type matches the filter.</span></div>';
       return;
@@ -700,6 +714,7 @@
       '<span class="dot ' + (ST_DOT[o.status] || 'ex') + '"></span>' +
       '<span class="c1"><span class="nm"><span class="sch">' + esc(o.schema) + '.</span>' + esc(o.name) + '</span>' +
       '<span class="ty">' + esc(shortType(o.kind)) + '</span></span>' +
+      '<span class="c2">' + (o.status === 'failed' && o.error ? '<span class="why" title="' + esc(o.error) + '">' + esc(o.error) + '</span>' : '') + '</span>' +
       '<span class="bdg ' + (ST_BDG[o.status] || 'ex') + '">' + (o.status === 'different' ? 'Changed' : label(o.status)) + '</span></div>').join('');
 
 
@@ -767,8 +782,19 @@
     $('ptgtObj').textContent = d.name;
     const src = $('paneSrc'), tgt = $('paneTgt');
     const note = (t) => '<div class="empty-note"><span class="t">' + t + '</span><span class="d">Nothing to show for this object.</span></div>';
+    // a read that failed says so in the pane, with the message the reader got, never "No properties"
+    const failure = (why) => '<div class="empty-note bad"><span class="t">This object could not be read</span>' +
+      '<span class="d">' + esc(why) + '</span></div>';
     const sa = $('showAll');
     if (sa) { sa.classList.toggle('hidden', !d.code); sa.textContent = state.showAll ? 'Changes only' : 'Show all lines'; }
+
+    if (d.status === 'failed') {
+      $('psrcMeta').textContent = ''; $('ptgtMeta').textContent = '';
+      src.innerHTML = d.errorSource ? failure(d.errorSource) : note('Not read from source');
+      tgt.innerHTML = d.errorTarget ? failure(d.errorTarget) : note('Not read from target');
+      fitCode(src); fitCode(tgt);
+      return;
+    }
 
     if (d.code) {
       const changed = d.lines.filter((l) => l.status !== 'same' && !l.gap).length;
@@ -1027,7 +1053,8 @@
     sides.src.user = 'sa'; sides.tgt.user = 'sa';
     paintSide('src'); paintSide('tgt');
     paintStatus();
-    state.kind = 'Procedure'; await loadObjects();
+    // no kind filter: the list must show exactly the differences the cards count
+    state.kind = null; await loadObjects();
 
   }
 
@@ -1077,7 +1104,7 @@
   });
 
   $('filterStatus').addEventListener('change', (e) => {
-    state.status = e.target.value || 'all';
+    state.status = e.target.value || 'differences';
     state.selected = null;
     if (state.jobId) loadObjects();
   });

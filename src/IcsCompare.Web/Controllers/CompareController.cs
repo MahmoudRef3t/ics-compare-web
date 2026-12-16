@@ -155,7 +155,9 @@ public sealed class CompareController : Controller
             _credentials.Save("src", "demo-only-not-a-real-password");
             _credentials.Save("tgt", "demo-only-not-a-real-password");
         }
+        var clock = System.Diagnostics.Stopwatch.StartNew();
         var (source, target) = DemoData.Build();
+        var buildMs = clock.ElapsedMilliseconds;
         var job = _jobs.Create(source.Server + " / " + source.Database, target.Server + " / " + target.Database);
         job.IsDemo = true;
         job.Source = source;
@@ -173,7 +175,8 @@ public sealed class CompareController : Controller
         }
         job.SourceRead = source.Objects.Count;
         job.TargetRead = target.Objects.Count;
-        job.ReadMs = source.Stats.ReadPhaseMs;
+        // the sample read took as long as building it actually took, not a made-up number
+        job.ReadMs = buildMs;
         job.Result = SchemaComparer.Compare(source, target);
         job.CompareMs = job.Result.CompareMs;
         job.Phase = "done";
@@ -226,15 +229,25 @@ public sealed class CompareController : Controller
             items = items.Where(o => o.Kind == k);
         if (!string.IsNullOrWhiteSpace(status) && status != "all")
         {
-            var wanted = status switch
+            // "differences" is the default view: everything that is not the same, including the
+            // objects the reader could not open. "all" is the one that also lists the same ones.
+            if (status == "differences")
             {
-                "different" => DiffStatus.Different,
-                "same" => DiffStatus.Same,
-                "onlysource" => DiffStatus.OnlyInSource,
-                "onlytarget" => DiffStatus.OnlyInTarget,
-                _ => DiffStatus.Failed
-            };
-            items = items.Where(o => o.Status == wanted);
+                items = items.Where(o => o.Status is DiffStatus.Different or DiffStatus.OnlyInSource
+                                              or DiffStatus.OnlyInTarget or DiffStatus.Failed);
+            }
+            else
+            {
+                var wanted = status switch
+                {
+                    "different" => DiffStatus.Different,
+                    "same" => DiffStatus.Same,
+                    "onlysource" => DiffStatus.OnlyInSource,
+                    "onlytarget" => DiffStatus.OnlyInTarget,
+                    _ => DiffStatus.Failed
+                };
+                items = items.Where(o => o.Status == wanted);
+            }
         }
         if (!string.IsNullOrWhiteSpace(q))
             items = items.Where(o => o.Name.Contains(q, StringComparison.OrdinalIgnoreCase) || o.Schema.Contains(q, StringComparison.OrdinalIgnoreCase));
@@ -250,6 +263,10 @@ public sealed class CompareController : Controller
                 name = o.Name,
                 status = StatusWord(o.Status),
                 summary = o.Summary,
+                // a failed read is never silent: the reader's own reason travels with the row
+                error = o.ErrorSource ?? o.ErrorTarget,
+                errorSource = o.ErrorSource,
+                errorTarget = o.ErrorTarget,
                 plus,
                 minus
             };
@@ -280,7 +297,7 @@ public sealed class CompareController : Controller
                 status = l.Status.ToString().ToLowerInvariant(),
                 gap = l.IsGap, gapCount = l.GapCount
             });
-            payload = new { kind = d.Kind.ToString(), name = d.DisplayName, status = StatusWord(d.Status), summary = d.Summary, code = true, lines, error = d.ErrorSource ?? d.ErrorTarget };
+            payload = new { kind = d.Kind.ToString(), name = d.DisplayName, status = StatusWord(d.Status), summary = d.Summary, code = true, lines, error = d.ErrorSource ?? d.ErrorTarget, errorSource = d.ErrorSource, errorTarget = d.ErrorTarget };
         }
         else
         {
@@ -291,7 +308,7 @@ public sealed class CompareController : Controller
                     group = g.Key,
                     rows = g.Select(f => new { name = f.Name, source = f.SourceText, target = f.TargetText, status = f.Status.ToString().ToLowerInvariant() })
                 });
-            payload = new { kind = d.Kind.ToString(), name = d.DisplayName, status = StatusWord(d.Status), summary = d.Summary, code = false, groups, error = d.ErrorSource ?? d.ErrorTarget };
+            payload = new { kind = d.Kind.ToString(), name = d.DisplayName, status = StatusWord(d.Status), summary = d.Summary, code = false, groups, error = d.ErrorSource ?? d.ErrorTarget, errorSource = d.ErrorSource, errorTarget = d.ErrorTarget };
         }
         return Json(payload);
     }

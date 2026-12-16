@@ -51,11 +51,13 @@
                     <span class="n" id="dcount">0</span>
                     <span class="r">
                         <select class="mini" id="filterStatus">
-                            <option value="all">all</option>
+                            <option value="differences" selected>differences</option>
                             <option value="different">changed</option>
                             <option value="onlysource">missing</option>
                             <option value="onlytarget">extra</option>
+                            <option value="failed">failed</option>
                             <option value="same">same</option>
+                            <option value="all">all objects</option>
                         </select>
                         <select class="mini" id="filterKind"><option value="">all types</option></select>
                         <input class="mini-search" id="search" placeholder="Search" autocomplete="off" spellcheck="false" />

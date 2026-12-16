@@ -100,6 +100,14 @@ public static class DemoData
             snap.Objects[o.Key] = o;
         }
 
+        // sample objects the reader could not open, so the failed state is visible in the sample too
+        void Unreadable(string name, string reason)
+        {
+            var o = new SchemaObject { Kind = ObjectKind.Procedure, Schema = "dbo", Name = name };
+            o.Error = reason;
+            snap.Objects[o.Key] = o;
+        }
+
         Code(ObjectKind.View, "dbo", "V_ST_ISSUE", isSource
             ? "CREATE VIEW dbo.V_ST_ISSUE AS\nSELECT i.ISSUE_NO, i.EMP_CODE, e.EMP_NAME, i.ISSUE_DATE, i.AMOUNT\nFROM dbo.ST_ISSUE i\nJOIN dbo.ST_EMP e ON e.EMP_CODE = i.EMP_CODE\nWHERE i.CANCELLED = 0"
             : "CREATE VIEW dbo.V_ST_ISSUE AS\nSELECT i.ISSUE_NO, i.EMP_CODE, e.EMP_NAME, i.ISSUE_DATE, i.AMOUNT\nFROM dbo.ST_ISSUE i\nJOIN dbo.ST_EMP e ON e.EMP_CODE = i.EMP_CODE\nWHERE i.CANCELLED = 0 AND i.AMOUNT > 0");
@@ -141,6 +149,10 @@ public static class DemoData
         Code(ObjectKind.Procedure, "dbo", "SP_WS_ONLY", isSource
             ? "CREATE PROCEDURE dbo.SP_WS_ONLY\n    @ID int\nAS\nBEGIN\n    SET NOCOUNT ON;\n    SELECT  EMP_CODE,\n            EMP_NAME\n    FROM    dbo.ST_EMP\n    WHERE   EMP_CODE <> ''\n      AND   @ID > 0;\nEND"
             : "CREATE PROCEDURE dbo.SP_WS_ONLY\n    @ID int\nAS\nBEGIN\n  SET NOCOUNT ON;\n  SELECT EMP_CODE, EMP_NAME\n  FROM dbo.ST_EMP\n  WHERE EMP_CODE <> '' AND @ID > 0;\nEND");
+        Unreadable("INFORMATION_MESSAGE",
+            "The module 'INFORMATION_MESSAGE' is encrypted. The definition cannot be read without the certificate.");
+        Unreadable("ST_SAMY",
+            "VIEW DEFINITION permission was denied on the object 'ST_SAMY', database '" + database + "'.");
         Code(ObjectKind.Procedure, "dbo", "SP_BIG", "CREATE PROCEDURE dbo.SP_BIG\nAS\nBEGIN\n    SET NOCOUNT ON;\n    SELECT COUNT(*) AS CNT FROM dbo.[سجل_المخزون];\nEND");
         Code(ObjectKind.Procedure, "dbo", "إجراء_عربي", isSource
             ? "CREATE PROCEDURE [dbo].[إجراء_عربي]\n    @عدد int = 1\nAS\nBEGIN\n    SET NOCOUNT ON;\n    SELECT TOP (@عدد) [المعرف], [اسم_الصنف] FROM dbo.[سجل_المخزون];\nEND"
