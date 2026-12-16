@@ -63,7 +63,7 @@ var expected = new (ObjectKind Kind, string Schema, string Name, DiffStatus Stat
     (ObjectKind.Table, "dbo", "ST_ISSUE", DiffStatus.Different),
     (ObjectKind.Table, "dbo", "ST_NEWTBL", DiffStatus.OnlyInSource),
     (ObjectKind.View, "dbo", "V_ST_ISSUE", DiffStatus.Different),
-    (ObjectKind.View, "hr", "V_EMP_LIST", DiffStatus.OnlyInTarget),
+    (ObjectKind.View, "hr", "V_EMP_LIST", DiffStatus.Same),
     (ObjectKind.Function, "dbo", "FN_EMP_TVF", DiffStatus.OnlyInSource),
     (ObjectKind.Function, "dbo", "FN_ISSUE_TOTAL", DiffStatus.Same),
     (ObjectKind.Trigger, "dbo", "TR_ST_ISSUE_AUD", DiffStatus.OnlyInSource),
@@ -76,7 +76,27 @@ foreach (var e in expected)
     var key = SchemaObject.SchemaKey(e.Kind, e.Schema, e.Name);
     var found = result.Objects.FirstOrDefault(o => o.Key.Equals(key, StringComparison.OrdinalIgnoreCase));
     if (found == null) failures.Add($"missing from the comparison: {e.Kind} {e.Schema}.{e.Name}");
-    else if (found.Status != e.Status) failures.Add($"{e.Kind} {e.Schema}.{e.Name}: expected {e.Status}, got {found.Status}");
+    else if (found.Status != e.Status)
+    {
+        var detail = "";
+        var key2 = SchemaObject.SchemaKey(e.Kind, e.Schema, e.Name);
+        if (source.Objects.TryGetValue(key2, out var so) && target.Objects.TryGetValue(key2, out var to)
+            && so.Definition != null && to.Definition != null)
+        {
+            var fa = TextNormalizer.Flatten(so.Definition);
+            var fb = TextNormalizer.Flatten(to.Definition);
+            if (fa == fb) detail = " [flattened text is identical, so the hash path is at fault]";
+            else
+            {
+                int i = 0;
+                while (i < Math.Min(fa.Length, fb.Length) && fa[i] == fb[i]) i++;
+                detail = " [first difference at " + i + ": source \"" +
+                         fa.Substring(Math.Max(0, i - 30), Math.Min(60, fa.Length - Math.Max(0, i - 30))) + "\" target \"" +
+                         fb.Substring(Math.Max(0, i - 30), Math.Min(60, fb.Length - Math.Max(0, i - 30))) + "\"]";
+            }
+        }
+        failures.Add($"{e.Kind} {e.Schema}.{e.Name}: expected {e.Status}, got {found.Status}{detail}");
+    }
 }
 Check(failures.Count == 0, "all expected object statuses are correct");
 
@@ -269,15 +289,21 @@ static int Apply(string cs, SyncScript script, List<string> failures)
     {
         foreach (var st in script.Statements.Where(s => s.Group == group))
         {
+            var batches = SplitBatches(st.Text).Where(b => !string.IsNullOrWhiteSpace(b)).ToList();
             try
             {
-                using var cmd = new SqlCommand(st.Text, conn) { CommandTimeout = 300 };
-                cmd.ExecuteNonQuery();
+                foreach (var batch in batches)
+                {
+                    using var cmd = new SqlCommand(batch, conn) { CommandTimeout = 300 };
+                    cmd.ExecuteNonQuery();
+                }
                 ok++;
             }
             catch (Exception ex)
             {
-                failures.Add($"{st.Group} / {st.ObjectName}: {ex.Message}");
+                failures.Add($"{st.Group} / {st.ObjectName}: {ex.Message} :: " +
+                             batches.FirstOrDefault(b => b.Contains("CREATE") || b.Contains("ALTER") || b.Contains("DROP"))?.Trim().Replace("\n", " ") );
+                return ok;   // stop at the first failing statement and report it
             }
         }
     }

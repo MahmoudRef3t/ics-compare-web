@@ -106,7 +106,7 @@ public static class SchemaComparer
         facetKeys.UnionWith(t.Facets.Keys);
         foreach (var fk in facetKeys)
         {
-            if (fk == "definition") continue;
+            if (fk == "definition" && s.Definition != null) continue;
             s.Facets.TryGetValue(fk, out var sv);
             t.Facets.TryGetValue(fk, out var tv);
             FacetStatus st;

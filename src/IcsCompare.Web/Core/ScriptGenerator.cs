@@ -203,7 +203,7 @@ public static class ScriptGenerator
                         Add(script, new ScriptStatement
                         {
                             Group = "Index and keys", ObjectName = d.DisplayName, Kind = "INDEX",
-                            Text = $"CREATE {f.SourceText} ON {table};\nGO"
+                            Text = "CREATE " + IndexWithTable(f.SourceText ?? "", table) + ";\nGO"
                         }, options);
                     }
                     else if (f.Status == FacetStatus.Removed)
@@ -313,6 +313,17 @@ public static class ScriptGenerator
     }
 
     private static string? FacetText(ObjectDiff d, string name) => d.Facets.FirstOrDefault(f => f.Name == name)?.SourceText;
+
+    /// The stored text is "NONCLUSTERED INDEX [name] ([cols]) INCLUDE (...)", but CREATE INDEX
+    /// wants the table between the name and the column list.
+    private static string IndexWithTable(string facetText, string table)
+    {
+        int paren = facetText.IndexOf('(');
+        if (paren < 0) return facetText + " ON " + table;
+        var head = facetText[..paren].TrimEnd();
+        var rest = facetText[paren..];
+        return head + " ON " + table + " " + rest;
+    }
 
     private static (string Prefix, string Name) Split(string facet)
     {
