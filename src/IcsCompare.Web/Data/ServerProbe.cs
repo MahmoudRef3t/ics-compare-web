@@ -63,6 +63,40 @@ ORDER BY d.name";
         return list;
     }
 
+    /// <summary>
+    /// Size of each database in megabytes. Read from the database's own sys.database_files, so it
+    /// needs no server-level permission and works on 2008. A database that cannot be opened (offline,
+    /// no access, mid-restore) simply has no size on this screen instead of failing the list.
+    /// </summary>
+    public static async Task<Dictionary<string, long>> SizesAsync(
+        string connectionString, IEnumerable<string> names, CancellationToken ct = default)
+    {
+        var sizes = new Dictionary<string, long>(StringComparer.OrdinalIgnoreCase);
+        await using var conn = await SqlSession.OpenAsync(connectionString, ct);
+        const string sql = "SELECT SUM(CAST(size AS bigint)) * 8 / 1024 FROM sys.database_files";
+        foreach (var name in names)
+        {
+            if (string.IsNullOrWhiteSpace(name)) continue;
+            // the name comes from the server, and it is still quoted before it goes into USE
+            var quoted = "[" + name.Replace("]", "]]") + "]";
+            try
+            {
+                await using (var use = new SqlCommand("USE " + quoted + ";", conn) { CommandTimeout = 5 })
+                    await use.ExecuteNonQueryAsync(ct);
+                SqlGuard.AssertReadOnly(sql);
+                await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 5 };
+                var v = await cmd.ExecuteScalarAsync(ct);
+                if (v != null && v != DBNull.Value) sizes[name] = Convert.ToInt64(v);
+            }
+            catch (OperationCanceledException) { throw; }
+            catch (Exception)
+            {
+                // no size for this one; the row still lists and still selects
+            }
+        }
+        return sizes;
+    }
+
     private static string Text(SqlDataReader r, int i) => r.IsDBNull(i) ? "" : Convert.ToString(r.GetValue(i)) ?? "";
 
     private static int? Int(string? s) => int.TryParse(s, out var v) ? v : null;

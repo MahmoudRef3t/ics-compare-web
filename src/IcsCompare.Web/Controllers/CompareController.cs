@@ -9,30 +9,81 @@ public sealed class CompareController : Controller
 {
     private readonly ComparisonJobs _jobs;
     private readonly CredentialStore _credentials;
+    private readonly ConnectionProfiles _profiles;
     private readonly IWebHostEnvironment _env;
     private readonly ILogger<CompareController> _log;
 
-    public CompareController(ComparisonJobs jobs, CredentialStore credentials, IWebHostEnvironment env, ILogger<CompareController> log)
+    public CompareController(ComparisonJobs jobs, CredentialStore credentials, ConnectionProfiles profiles,
+        IWebHostEnvironment env, ILogger<CompareController> log)
     {
         _jobs = jobs;
         _credentials = credentials;
+        _profiles = profiles;
         _env = env;
         _log = log;
     }
 
-    /// <summary>What the page may know about the remembered connection. The password itself never leaves the server.</summary>
+    /// <summary>
+    /// What the page may know about the remembered connection: which server, login and database each
+    /// side was left on, when each database was last compared, and whether a password is saved. The
+    /// password itself never leaves the server.
+    /// </summary>
     [HttpGet("api/connection")]
     public IActionResult Connection()
     {
         var state = _credentials.Read();
+        var profiles = _profiles.Read();
         return Json(new
         {
             hasSource = state.HasSource,
             hasTarget = state.HasTarget,
             protection = state.Protection,
             writable = state.Writable,
-            folder = state.Folder
+            folder = state.Folder,
+            source = profiles.Source,
+            target = profiles.Target,
+            compared = profiles.Compared
         });
+    }
+
+    /// <summary>Remembers one side of the picker: server, login, auth mode and the database it was left on.</summary>
+    [HttpPost("api/profile")]
+    public IActionResult Profile([FromBody] ProfileRequest request)
+    {
+        var side = request.Side == "tgt" ? "tgt" : "src";
+        var saved = _profiles.SaveSide(side, new SideProfile(
+            request.Server ?? "", request.Auth ?? "sql", request.User ?? "", request.Database ?? ""));
+        return Json(new { ok = saved });
+    }
+
+    /// <summary>
+    /// The size of each database, in megabytes, for the rows of the picker. Read after the list is on
+    /// screen so the list never waits for it.
+    /// </summary>
+    [HttpPost("api/database-sizes")]
+    public async Task<IActionResult> DatabaseSizes([FromBody] ConnectionRequest request)
+    {
+        try
+        {
+            // sizes are read from the server, not from a chosen database: master is the catalog the
+            // list itself comes from, and a call that names no database still answers
+            if (string.IsNullOrWhiteSpace(request.Database)) request.Database = "master";
+            var resolved = Resolve(request);
+            var problem = resolved.FirstProblem(true);
+            if (problem != null) return Json(new { ok = false, error = new { field = problem.Field, message = problem.Message } });
+            var list = await ServerProbe.ListDatabasesAsync(resolved.Build());
+            var sizes = await ServerProbe.SizesAsync(resolved.Build(), list.Select(d => d.Name));
+            return Json(new { ok = true, sizes });
+        }
+        catch (CardIncompleteException mf)
+        {
+            return Json(new { ok = false, error = new { field = mf.Field, message = mf.Message } });
+        }
+        catch (Exception ex)
+        {
+            _log.LogWarning(ex, "Reading database sizes failed for {Server}", request.Server);
+            return Json(new { ok = false, error = SqlErrors.Map(ex) });
+        }
     }
 
     [HttpPost("api/connection/forget")]
@@ -56,6 +107,10 @@ public sealed class CompareController : Controller
             var save = request.Remember ? SaveRemembered(request, resolved) : new SaveResult(true, null);
             var list = await ServerProbe.ListDatabasesAsync(resolved.Build());
             var info = await ServerProbe.ProbeAsync(resolved.Build());
+            // the connection worked, so this is the server and login to open the picker on next time
+            _profiles.SaveSide(request.Side == "tgt" ? "tgt" : "src", new SideProfile(
+                resolved.Server, request.UseWindowsAuth ? "windows" : "sql", resolved.UserName,
+                string.Equals(resolved.Database, "master", StringComparison.OrdinalIgnoreCase) ? "" : resolved.Database));
             return Json(new
             {
                 ok = true,
@@ -80,11 +135,15 @@ public sealed class CompareController : Controller
         }
     }
 
-    /// <summary>The page sends a marker instead of the password when one is remembered.</summary>
+    /// <summary>
+    /// The page sends a marker instead of the password when one is remembered. The marker names the
+    /// side it belongs to, because the target usually borrows the source's saved password.
+    /// </summary>
     private ConnectionRequest Resolve(ConnectionRequest request)
     {
         if (request.Password != StoredMarker) return request;
-        var saved = _credentials.Load(request.Side);
+        var side = string.IsNullOrEmpty(request.PasswordSide) ? request.Side : request.PasswordSide;
+        var saved = _credentials.Load(side == "tgt" ? "tgt" : "src");
         if (saved != null) request.Password = saved;
         return request;
     }
@@ -133,6 +192,13 @@ public sealed class CompareController : Controller
 
         request.Source = Resolve(request.Source);
         request.Target = Resolve(request.Target);
+        // both databases have now been compared, which is what puts them at the top of the picker
+        _profiles.MarkCompared(request.Source.Server, request.Source.Database);
+        _profiles.MarkCompared(request.Target.Server, request.Target.Database);
+        _profiles.SaveSide("src", new SideProfile(request.Source.Server,
+            request.Source.UseWindowsAuth ? "windows" : "sql", request.Source.UserName, request.Source.Database));
+        _profiles.SaveSide("tgt", new SideProfile(request.Target.Server,
+            request.Target.UseWindowsAuth ? "windows" : "sql", request.Target.UserName, request.Target.Database));
         var job = _jobs.Create(request.Source.Describe(), request.Target.Describe());
         var options = new ReadOptions
         {
@@ -590,4 +656,14 @@ public sealed class CompareRequest
     public int BatchSize { get; set; } = 100;
     public int MaxParallel { get; set; } = 4;
     public bool IgnoreFormatting { get; set; } = true;
+}
+
+/// <summary>One side of the picker as the page remembers it. No password field exists here.</summary>
+public sealed class ProfileRequest
+{
+    public string Side { get; set; } = "src";
+    public string? Server { get; set; }
+    public string? Auth { get; set; }
+    public string? User { get; set; }
+    public string? Database { get; set; }
 }

@@ -5,6 +5,7 @@ var builder = WebApplication.CreateBuilder(args);
 builder.Services.AddControllersWithViews();
 builder.Services.AddSingleton<IcsCompare.Web.Services.ComparisonJobs>();
 builder.Services.AddSingleton<IcsCompare.Web.Services.CredentialStore>();
+builder.Services.AddSingleton<IcsCompare.Web.Services.ConnectionProfiles>();
 // Data Protection protects its key ring with DPAPI on Windows and with file permissions elsewhere.
 builder.Services.AddDataProtection().SetApplicationName("IcsCompare");
 

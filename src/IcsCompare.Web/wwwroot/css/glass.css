@@ -284,3 +284,18 @@ body{background:var(--g-field) fixed !important;background-color:#dbe3f1 !import
 .statrow .stat .s2{white-space:normal;overflow:visible;text-overflow:clip}
 /* the status filter must show its own word in full at 900, not "difference" */
 @media (max-width:1120px){ #filterStatus{min-width:106px} }
+
+/* ---- the database list: the name, what the server said, the size, and when it was last compared --
+   The name gives way first; the three facts on the right keep their place at 900 as well. */
+.pick .pr .nm{min-width:0;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.pick .pr .sz{flex:0 0 auto;margin-left:10px;font-size:10.5px;color:#6b7686;font-variant-numeric:tabular-nums}
+.pick .pr .lc{flex:0 0 auto;margin-left:10px;min-width:46px;text-align:right;font-size:10.5px;color:#8d97a8;
+  font-variant-numeric:tabular-nums}
+[data-theme="dark"] .pick .pr .sz{color:#9aa4b6}
+[data-theme="dark"] .pick .pr .lc{color:#8d97a8}
+/* the line that says whether the target follows the source */
+.pick .mirrorline{display:flex;align-items:center;gap:8px;flex-wrap:wrap;padding:7px 14px;
+  border-bottom:1px solid var(--line);background:rgba(29,78,216,.055);font-size:10.5px;line-height:1.35;color:#3d4a5c}
+.pick .mirrorline .mtxt{min-width:0}
+.pick .mirrorline .link{font-size:10.5px;padding:0}
+[data-theme="dark"] .pick .mirrorline{background:rgba(147,178,255,.09);color:#b9c3d2}

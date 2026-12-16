@@ -30,6 +30,13 @@ public sealed class ConnectionRequest
     /// <summary>Which side this connection belongs to: "src" or "tgt". A saved password is kept per side.</summary>
     public string Side { get; set; } = "src";
 
+    /// <summary>
+    /// Which side's saved password to use when the password field carries the stored marker. The
+    /// target usually points at the same server and login as the source, so it borrows the source's
+    /// saved password instead of asking for the same password twice.
+    /// </summary>
+    public string? PasswordSide { get; set; }
+
     /// <summary>The first thing missing, in the order a person fills the card: server, then the
     /// credentials when SQL authentication is chosen. Null when the card is complete.</summary>
     public FieldProblem? FirstProblem(bool probing)

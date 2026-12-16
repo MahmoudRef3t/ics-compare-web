@@ -11,11 +11,11 @@
   const facetClass = (s) => ({ same: 'same', changed: 'diff', added: 'src', removed: 'tgt' }[s] || 'same');
   const facetLabel = (s) => ({ same: 'Same', changed: 'Changed', added: 'Added', removed: 'Removed' }[s] || s);
 
-  const state = { jobId: null, kind: null, status: 'differences', q: '', selected: null, selectedObj: null, showAll: false, script: null, scriptGroup: null };
+  const state = { jobId: null, kind: null, status: 'differences', q: '', selected: null, selectedObj: null, showAll: false, script: null, scriptGroup: null, compared: {} };
 
   const sides = {
-    src: { name: 'Source', server: '', auth: 'sql', user: '', pass: '', storedPass: false, dbs: [], db: '', connected: false, edition: '' },
-    tgt: { name: 'Target', server: '', auth: 'sql', user: '', pass: '', storedPass: false, dbs: [], db: '', connected: false, edition: '' }
+    src: { name: 'Source', server: '', auth: 'sql', user: '', pass: '', storedPass: false, passFrom: null, dbs: [], db: '', connected: false, busy: false, own: false, edition: '' },
+    tgt: { name: 'Target', server: '', auth: 'sql', user: '', pass: '', storedPass: false, passFrom: null, dbs: [], db: '', connected: false, busy: false, own: false, edition: '' }
   };
 
   // theme -----------------------------------------------------------------------------------
@@ -57,7 +57,8 @@
       }
       if (j.protection) $('credNote').textContent =
         'A saved password lives on the computer that runs this app, encrypted with ASP.NET Core Data Protection (' + j.protection +
-        '), not in the browser. Only the password is kept: no server, login or database name. It is never sent back to this page.';
+        '), not in the browser, and it is never sent back to this page. The server, login and last database of each side are ' +
+        'remembered beside it, without a password, so the picker opens where you left it.';
       for (const k of ['src', 'tgt']) {
         if (!(k === 'src' ? j.hasSource : j.hasTarget)) continue;
         sides[k].storedPass = true;
@@ -68,22 +69,68 @@
         const box = saveBox(k);
         if (box) box.checked = true;
       }
+      // the server, login and database each side was left on, and when each database was last compared
+      state.compared = j.compared || {};
+      if (j.source) applyProfile('src', j.source);
+      if (j.target) applyProfile('tgt', j.target);
+      // the target normally sits on the same server as the source, so it borrows the source's saved
+      // password instead of asking for the same password twice
+      if (!j.hasTarget && j.hasSource && sides.src.server && sides.tgt.server &&
+          sides.src.server.toLowerCase() === sides.tgt.server.toLowerCase() &&
+          (sides.src.user || '').toLowerCase() === (sides.tgt.user || '').toLowerCase()) {
+        sides.tgt.storedPass = true;
+        sides.tgt.passFrom = 'src';
+        const tp = $('tgtPass');
+        tp.value = '';
+        tp.placeholder = 'saved password in use';
+        tp.dataset.stored = '1';
+        const tb = saveBox('tgt');
+        if (tb) tb.checked = true;
+      }
     } catch { /* the page still works without it */ }
+    autoConnect();
   }
   loadRemembered();
+
+  // Put a remembered side back into the card without pretending the person typed it.
+  function applyProfile(k, p) {
+    const s = sides[k];
+    if (p.server) { $(k + 'Server').value = p.server; s.server = p.server; }
+    if (p.auth) setAuth(k, p.auth);
+    if (p.user) { $(k + 'User').value = p.user; s.user = p.user; }
+    if (p.database) s.db = p.database;
+  }
+
+  // Opening the app with a remembered server must not cost a Connect press: each side that has
+  // everything it needs lists its databases by itself, and its last database stays picked.
+  async function autoConnect() {
+    for (const k of ['src', 'tgt']) {
+      if (sides[k].connected || sides[k].busy) continue;
+      if (firstProblem(k)) continue;
+      await loadDatabases(k, { quiet: true });
+    }
+  }
 
   // side wiring -----------------------------------------------------------------------------
   for (const k of ['src', 'tgt']) {
     const s = sides[k];
-    $(k + 'Server').addEventListener('input', (e) => { s.server = e.target.value; s.dbs = []; s.db = ''; refreshPicked(k); updateCompareState(); });
-    $(k + 'User').addEventListener('input', (e) => { s.user = e.target.value; });
+    // typing anything into the target card means this side is his to set, not the source's to copy
+    const mine = () => { if (k === 'tgt' && !s.own) { s.own = true; paintMirror(); } };
+    // a different server or login is a different list: the old one must not be shown as if it still
+    // belonged to what is in the field now
+    const forget = () => { s.connected = false; s.dbs = []; s.db = ''; };
+    $(k + 'Server').addEventListener('input', (e) => {
+      mine(); forget(); s.server = e.target.value; refreshPicked(k); updateCompareState(); scheduleProbe(k);
+    });
+    $(k + 'User').addEventListener('input', (e) => { mine(); forget(); s.user = e.target.value; refreshPicked(k); });
     $(k + 'Pass').addEventListener('input', (e) => {
-      s.pass = e.target.value; s.storedPass = false; delete e.target.dataset.stored; e.target.placeholder = '';
+      mine(); forget();
+      s.pass = e.target.value; s.storedPass = false; s.passFrom = null; delete e.target.dataset.stored; e.target.placeholder = '';
       const chip = $('stored' + cap(k)); if (chip) chip.classList.add('hide');
     });
     $(k + 'AuthPick').addEventListener('click', (e) => {
       const b = e.target.closest('[data-auth]');
-      if (b) { setAuth(k, b.dataset.auth); s.dbs = []; s.db = ''; refreshPicked(k); }
+      if (b) { mine(); forget(); setAuth(k, b.dataset.auth); refreshPicked(k); scheduleProbe(k); }
     });
     $('load' + cap(k)).addEventListener('click', () => loadDatabases(k));
     const chg = $('chg' + cap(k));
@@ -122,6 +169,8 @@
       useWindowsAuth: s.auth === 'windows',
       userName: $(k + 'User').value.trim(),
       password: s.storedPass && !$(k + 'Pass').value ? STORED : $(k + 'Pass').value,
+      // a borrowed saved password comes from the side it was saved on
+      passwordSide: s.passFrom || k,
       trustServerCertificate: true,
       encrypt: true,
       remember: saveBox(k).checked,
@@ -163,18 +212,24 @@
     return null;
   }
 
-  async function loadDatabases(k) {
+  async function loadDatabases(k, opts) {
+    const quiet = !!(opts && opts.quiet);
     clearErrors(k);
     const missing = firstProblem(k);
     if (missing) {
-      showError(k, missing.field, { message: missing.message }, null);
-      const f = $(k + missing.el);
-      if (f) f.focus();
-      return;
+      if (!quiet) {
+        showError(k, missing.field, { message: missing.message }, null);
+        const f = $(k + missing.el);
+        if (f) f.focus();
+      }
+      return false;
     }
     const btn = $('load' + cap(k));
-    btn.disabled = true;
-    $('msg' + cap(k)).textContent = 'connecting...';
+    if (btn) btn.disabled = true;
+    sides[k].busy = true;
+    const msgEl = $('msg' + cap(k));
+    if (msgEl) { msgEl.className = 'conn-msg'; msgEl.textContent = 'connecting...'; }
+    paintSide(k);
     try {
       const r = await fetch('api/databases', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(readSide(k, true)) });
       const j = await r.json();
@@ -200,17 +255,126 @@
         const msg = $('msg' + cap(k));
         if (msg) { msg.textContent = 'Password not saved: ' + j.saveError; msg.classList.add('bad'); }
       }
-      if (sides[k].storedPass && !sides[k].db) { /* keep the marker */ }
       $('msg' + cap(k)).textContent = '';
-      if (!sides[k].db && sides[k].dbs.length) sides[k].db = sides[k].dbs[0].name;
+      // the database this side was left on stays picked; only when it is gone does the first one win
+      if (!sides[k].db || !sides[k].dbs.some((d) => d.name === sides[k].db))
+        sides[k].db = sides[k].dbs.length ? sides[k].dbs[0].name : '';
       paintSide(k);
       paintStatus();
       invalidatePlan('A connection was changed.');
+      saveProfile(k);
+      // sizes come after the list is on screen, so the list never waits for them
+      fetchSizes(k);
+      if (k === 'src' && !sides.tgt.own) await mirrorFromSource();
+      focusFilter(k);
+      return true;
     } catch (e) {
-      showError(k, 'server', { message: 'The request to the app failed: ' + e, serverMessage: '' }, 'ClientError');
+      if (quiet) {
+        const m = $('msg' + cap(k));
+        if (m) { m.className = 'conn-msg bad'; m.textContent = 'The app could not reach the server: ' + e; }
+      } else {
+        showError(k, 'server', { message: 'The request to the app failed: ' + e, serverMessage: '' }, 'ClientError');
+      }
+      return false;
     } finally {
-      btn.disabled = false;
+      if (btn) btn.disabled = false;
+      sides[k].busy = false;
+      paintSide(k);
     }
+  }
+
+  // When a password is already remembered, changing the server can connect by itself: there is
+  // nothing to guess. A card with no password never probes on its own, so a wrong password is never
+  // tried behind his back - the Connect button stays the only thing that sends one.
+  const probeTimers = {};
+  function scheduleProbe(k) {
+    clearTimeout(probeTimers[k]);
+    probeTimers[k] = setTimeout(() => {
+      const s = sides[k];
+      if (s.connected || s.busy) return;
+      if (!s.storedPass && s.auth !== 'windows') return;
+      const server = ($(k + 'Server').value || '').trim();
+      if (!server || server.endsWith('\\')) return;
+      if (firstProblem(k)) return;
+      loadDatabases(k, { quiet: true });
+    }, 900);
+  }
+
+  // remembers where this side was left, so the next visit opens on it
+  function saveProfile(k) {
+    const s = sides[k];
+    if (!s.server) return;
+    fetch('api/profile', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ side: k, server: s.server, auth: s.auth, user: s.user, database: s.db || '' })
+    }).catch(() => { /* remembering is a convenience, never a requirement */ });
+  }
+
+  // the size of each database, filled in under the list
+  async function fetchSizes(k) {
+    const s = sides[k];
+    if (!s.connected) return;
+    try {
+      const r = await fetch('api/database-sizes', {
+        method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(readSide(k, true))
+      });
+      const j = await r.json();
+      if (!j.ok || !j.sizes) return;
+      s.dbs.forEach((d) => { d.sizeMb = j.sizes[d.name] != null ? Number(j.sizes[d.name]) : null; });
+      renderDbList(k, ($('dbFilter' + cap(k)) || {}).value || '');
+    } catch { /* the list is still usable without sizes */ }
+  }
+
+  // The two sides almost always sit on the same server with the same login, so the target takes the
+  // source's server, login and password by itself and lists its databases straight away. The moment
+  // he types in the target card it stops following and keeps what he typed.
+  async function mirrorFromSource() {
+    const a = sides.src, b = sides.tgt;
+    if (b.own || !a.connected) return;
+    $('tgtServer').value = a.server; b.server = a.server;
+    $('tgtUser').value = a.user; b.user = a.user;
+    setAuth('tgt', a.auth);
+    const tp = $('tgtPass');
+    if (a.storedPass) {
+      b.storedPass = true; b.passFrom = 'src'; b.pass = '';
+      tp.value = ''; tp.placeholder = 'saved password in use'; tp.dataset.stored = '1';
+    } else {
+      b.storedPass = false; b.passFrom = null; b.pass = a.pass;
+      tp.value = a.pass; delete tp.dataset.stored; tp.placeholder = '';
+    }
+    const ab = saveBox('src'), tb = saveBox('tgt');
+    if (ab && tb) tb.checked = ab.checked;
+    paintMirror();
+    await loadDatabases('tgt', { quiet: true });
+  }
+
+  // the line in the target picker that says which of the two it is
+  function paintMirror() {
+    const el = $('mirrorTgt');
+    if (!el) return;
+    if (sides.tgt.own) {
+      el.innerHTML = '<span class="mtxt">This side has its own server and login.</span>' +
+        '<button type="button" class="link" id="mirrorReset">Use the source server</button>';
+      const rs = $('mirrorReset');
+      if (rs) rs.addEventListener('click', () => {
+        sides.tgt.own = false;
+        sides.tgt.connected = false;
+        mirrorFromSource();
+      });
+    } else {
+      el.innerHTML = '<span class="mtxt">Same server, login and password as the source. Change them here for a different server.</span>';
+    }
+  }
+
+  // the caret belongs in the database filter, but never while he is typing somewhere else
+  function focusFilter(k) {
+    const p = $('pick' + cap(k));
+    const f = $('dbFilter' + cap(k));
+    if (!p || !f || p.classList.contains('hidden')) return;
+    const a = document.activeElement;
+    const typing = a && a.tagName && (a.tagName === 'INPUT' || a.tagName === 'TEXTAREA');
+    if (typing && a !== f) return;
+    f.focus();
   }
 
   function editionLabel(j) {
@@ -226,27 +390,78 @@
     if (d.system) return 'system';
     const level = d.compatibility != null ? d.compatibility : d.compat;
     const bits = [];
+    // "online" is the normal state and says nothing; anything else has to be said
+    if (d.state && String(d.state).toUpperCase() !== 'ONLINE') bits.push(String(d.state).toLowerCase());
+    if (level != null && level !== '') bits.push('c' + level);
+    return bits.join(' \u00b7 ');
+  }
+
+  // everything the server said about this database, for the row's tooltip
+  function metaFull(d) {
+    const level = d.compatibility != null ? d.compatibility : d.compat;
+    const bits = [];
     if (d.state) bits.push(String(d.state).toLowerCase());
     if (level != null && level !== '') bits.push('compat ' + level);
     if (d.recovery) bits.push(String(d.recovery).toLowerCase());
     return bits.join(' \u00b7 ');
   }
 
+  function sizeLabel(mb) {
+    if (mb == null || !isFinite(mb)) return '';
+    if (mb >= 1024) return (mb / 1024).toFixed(mb >= 10240 ? 0 : 1) + ' GB';
+    if (mb < 1) return '<1 MB';
+    return fmt(mb) + ' MB';
+  }
+
+  // how long ago a database was last compared, said the way a person says it
+  function agoLabel(iso) {
+    const t = Date.parse(iso || '');
+    if (!t) return '';
+    const mins = Math.max(0, Math.round((Date.now() - t) / 60000));
+    if (mins < 2) return 'just now';
+    if (mins < 60) return mins + 'm ago';
+    const hrs = Math.round(mins / 60);
+    if (hrs < 24) return hrs + 'h ago';
+    const days = Math.round(hrs / 24);
+    if (days < 30) return days + 'd ago';
+    return Math.round(days / 30) + 'mo ago';
+  }
+
+  function comparedAt(k, name) {
+    const cmp = state.compared || {};
+    return cmp[((sides[k].server || '').trim().toLowerCase() + '|' + String(name).toLowerCase())] || null;
+  }
+
   function renderDbList(k, filter) {
     const s = sides[k];
     const list = $('list' + cap(k));
     const f = (filter || '').toLowerCase();
-    if (!s.connected) { list.innerHTML = emptyState(); return; }
+    if (!s.connected) { list.innerHTML = s.busy ? busyState() : emptyState(); return; }
     const items = s.dbs.filter((d) => !f || d.name.toLowerCase().includes(f));
     if (!items.length) { list.innerHTML = '<div class="db hint"><span class="nm">No database matches that filter.</span></div>'; return; }
-    list.innerHTML = items.map((d) =>
-      '<div class="pr ' + (s.db === d.name ? 'on ' : '') + '" data-name="' + d.name.replace(/"/g, '&quot;') + '">' +
-      '<svg class="ck" viewBox="0 0 12 12" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6.4l2.6 2.6L10 3.4"/></svg>' +
-      '<span class="nm">' + d.name + '</span>' +
-      '<span class="ct">' + meta(d) + '</span></div>').join('');
+    // the databases he has compared before come first, most recent first; the rest by name
+    const sorted = [...items].sort((a, b) => {
+      const wa = comparedAt(k, a.name), wb = comparedAt(k, b.name);
+      if (wa && !wb) return -1;
+      if (!wa && wb) return 1;
+      if (wa && wb && wa !== wb) return wa < wb ? 1 : -1;
+      return a.name.localeCompare(b.name);
+    });
+    list.innerHTML = sorted.map((d) => {
+      const when = comparedAt(k, d.name);
+      const tip = [d.name, metaFull(d), sizeLabel(d.sizeMb),
+        when ? 'last compared ' + new Date(when).toLocaleString() : 'never compared'].filter(Boolean).join(' \u00b7 ');
+      return '<div class="pr ' + (s.db === d.name ? 'on ' : '') + '" data-name="' + d.name.replace(/"/g, '&quot;') + '" title="' + esc(tip) + '">' +
+        '<svg class="ck" viewBox="0 0 12 12" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6.4l2.6 2.6L10 3.4"/></svg>' +
+        '<span class="nm">' + d.name + '</span>' +
+        '<span class="ct">' + meta(d) + '</span>' +
+        '<span class="sz">' + sizeLabel(d.sizeMb) + '</span>' +
+        '<span class="lc">' + (when ? agoLabel(when) : 'never') + '</span></div>';
+    }).join('');
     [...list.querySelectorAll('.pr')].forEach((row) => row.addEventListener('click', () => {
       if (!row.dataset.name) return;
       s.db = row.dataset.name;
+      saveProfile(k);
       paintSide(k);
       closePickers();
       invalidatePlan('A database was picked.');
@@ -262,7 +477,12 @@
 
   function emptyState() {
     return '<div class="empty"><span class="ic"><svg width="18" height="18" viewBox="0 0 20 20" fill="none" stroke="currentColor" stroke-width="1.4" stroke-linecap="round"><ellipse cx="10" cy="4.6" rx="6.2" ry="2.6"/><path d="M3.8 4.6v10.8c0 1.44 2.78 2.6 6.2 2.6s6.2-1.16 6.2-2.6V4.6"/><path d="M3.8 10c0 1.44 2.78 2.6 6.2 2.6s6.2-1.16 6.2-2.6"/></svg></span>' +
-      '<span class="t">No databases yet</span><span class="d">Enter the server, login and password, then Connect to list its databases.</span></div>';
+      '<span class="t">No databases yet</span><span class="d">Fill the server, login and password once. They are remembered, and this side connects and lists its databases by itself next time.</span></div>';
+  }
+
+  function busyState() {
+    return '<div class="empty"><span class="t">Connecting</span>' +
+      '<span class="d">Reading the database list from the server. It is remembered next time, so this is the last time you wait for it.</span></div>';
   }
 
   // one side of the surface: a connected chip with the server, edition, login and Change,
@@ -449,10 +669,17 @@
     const b = $('chip' + cap(k));
     if (b) { b.setAttribute('aria-expanded', 'true'); b.classList.add('open'); }
     const sc = $('scrim'); if (sc) sc.classList.remove('hidden');
+    if (k === 'tgt') paintMirror();
     paintSide(k);
     sizeRows();
-    const first = sides[k].connected ? $('dbFilter' + cap(k)) : $(k + 'Server');
-    if (first) first.focus();
+    // the caret goes straight into the database filter: the list is what he came for
+    if (sides[k].connected) focusFilter(k);
+    else {
+      const f = $(k + 'Server');
+      if (f) f.focus();
+      // the connection starts itself; the credentials are already remembered
+      if (!sides[k].busy && !firstProblem(k)) loadDatabases(k, { quiet: true });
+    }
   }
   for (const k of ['src', 'tgt']) {
     $('chip' + cap(k)).addEventListener('click', (e) => {
@@ -1112,13 +1339,22 @@
     // demo picks so the persistent database switcher has something to show (SAMPLE DATA)
     sides.src.server = 'SRV-SQL01'; sides.src.db = 'ICS_ZOOM_PROD';
     sides.tgt.server = 'SRV-SQL02\\ICS'; sides.tgt.db = 'ICS_ZOOM_TEST';
-    const mk = (names, compat) => names.map((n) => ({ name: n, system: false, state: 'ONLINE', recovery: 'FULL', compat: compat }));
+    const sizes = [18432, 9216, 4300, 780, 1450, 2260, 610, 340, 120, 96, 48];
+    const mk = (names, compat) => names.map((n, i) => ({ name: n, system: false, state: 'ONLINE', recovery: 'FULL', compat: compat, sizeMb: sizes[i % sizes.length] }));
     sides.src.dbs = mk(['ICS_ZOOM_PROD', 'ICS_ZOOM_BACKUP', 'ICS_ZOOM_OLD', 'HR_CLOCK', 'HR_CLOCK_ARCH', 'SALES_REPORT', 'SALES_ARCHIVE', 'GEN_LEDGER', 'DOC_ARCHIVE', 'ST_ITEM', 'FIN_YEAR_2024'], '150');
     sides.tgt.dbs = mk(['ICS_ZOOM_TEST', 'ICS_ZOOM_DEV', 'ICS_ZOOM_STAGE', 'HR_CLOCK_TEST', 'HR_CLOCK_DEV', 'SALES_REPORT_TEST', 'SALES_REPORT_DEV', 'GEN_LEDGER_DEV', 'DOC_ARCHIVE_DEV', 'ST_ITEM_TEST', 'FIN_YEAR_2023'], '140');
     $('srcServer').value = sides.src.server; $('tgtServer').value = sides.tgt.server;
     $('srcUser').value = 'sa'; $('tgtUser').value = 'sa';
     $('srcPass').value = ''; $('tgtPass').value = '';
     sides.src.connected = true; sides.tgt.connected = true;
+    // a short compare history, so the list shows what it does on a real machine
+    const ago = (h) => new Date(Date.now() - h * 3600e3).toISOString();
+    state.compared = {
+      'srv-sql01|ics_zoom_prod': ago(2),
+      'srv-sql01|ics_zoom_backup': ago(26),
+      'srv-sql01|hr_clock': ago(24 * 5),
+      'srv-sql02\\ics|ics_zoom_test': ago(2)
+    };
     sides.src.edition = 'SQL Server 2019'; sides.tgt.edition = 'SQL Server 2016';
     sides.src.user = 'sa'; sides.tgt.user = 'sa';
     paintSide('src'); paintSide('tgt');
