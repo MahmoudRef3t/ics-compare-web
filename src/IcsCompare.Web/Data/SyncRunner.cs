@@ -143,8 +143,7 @@ SELECT LOWER(s.name + '.' + y.name) FROM sys.synonyms y JOIN sys.schemas s ON s.
         if (creates.Count == 0) return Array.Empty<PreflightConflict>();
 
         var existing = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
-        await using var conn = new SqlConnection(target.Build());
-        await conn.OpenAsync(ct);
+        await using var conn = await SqlSession.OpenAsync(target.Build(), ct);
         await using var cmd = new SqlCommand(ExistingObjectsSql, conn) { CommandTimeout = CommandTimeout };
         await using var reader = await cmd.ExecuteReaderAsync(ct);
         while (await reader.ReadAsync(ct))
@@ -207,8 +206,7 @@ SELECT LOWER(s.name + '.' + y.name) FROM sys.synonyms y JOIN sys.schemas s ON s.
 
         try
         {
-            await using var conn = new SqlConnection(target.Build());
-            await conn.OpenAsync(ct);
+            await using var conn = await SqlSession.OpenAsync(target.Build(), ct);
             await using var tx = (SqlTransaction)await conn.BeginTransactionAsync(ct);
 
             await using (var setup = new SqlCommand("SET XACT_ABORT ON;", conn, tx))

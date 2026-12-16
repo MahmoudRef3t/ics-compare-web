@@ -233,3 +233,15 @@ body{background:var(--g-field) fixed !important;background-color:#dbe3f1 !import
 [data-theme="dark"] .empty-note.bad .t{color:#fda29b}
 .empty-note.bad .d{font-family:var(--g-mono);font-size:10.5px;color:#7a2a20;max-width:340px}
 [data-theme="dark"] .empty-note.bad .d{color:#f3b6ae}
+
+/* ---------- a long read message stays in its own column ----------
+   The name, the type and the status keep their place whatever the message length:
+   the message column is a fixed share that ellipsizes, and the full text is on hover
+   and in the pane. */
+.r{grid-template-columns:18px minmax(0,1fr) minmax(0,1fr) 92px}
+.r .c1{min-width:0;overflow:hidden}
+.r .nm{overflow:hidden;text-overflow:ellipsis;white-space:nowrap;min-width:0}
+.r .c2{min-width:0;max-width:100%;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;
+  justify-self:stretch;text-align:right;padding-left:12px}
+.r .bdg{justify-self:end;width:auto;max-width:92px;overflow:hidden;text-overflow:ellipsis}
+.gh{grid-template-columns:18px minmax(0,1fr) minmax(0,1fr) 92px}

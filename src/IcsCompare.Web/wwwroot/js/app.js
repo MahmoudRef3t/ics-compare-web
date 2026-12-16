@@ -289,7 +289,10 @@
     const unit = prefer || base;
     let n = Math.floor((avail + g) / (unit + g));
     n = Math.min(Math.max(2, n), rows.length);
-    const rowh = (avail - (n - 1) * g) / n;
+    // a short list must not turn into a few giant rows: rows stay list-sized and the band
+    // keeps the leftover space at the bottom
+    const cap = Math.max(unit, 32);
+    const rowh = Math.min(cap, (avail - (n - 1) * g) / n);
     if (!isFinite(rowh) || rowh < 18) return;
     el.style.setProperty('--rowh', rowh.toFixed(2) + 'px');
   }
@@ -703,8 +706,14 @@
     const r = await fetch('api/objects/' + state.jobId + '?' + params);
     const j = await r.json();
     if (token !== listToken) return;
+    // when a filter is narrowing the list, say so: "3 of 265", never a bare 3
     const dc = $('dcount');
-    if (dc) dc.textContent = fmt(j.count || 0);
+    if (dc) {
+      const sum = state.summary;
+      const total = sum ? sum.counts.different + sum.counts.onlySource + sum.counts.onlyTarget + (sum.counts.failed || 0) : 0;
+      const shown = j.count || 0;
+      dc.textContent = total && shown < total ? fmt(shown) + ' of ' + fmt(total) : fmt(shown);
+    }
     if (!j.items.length) {
       $('rows').innerHTML = '<div class="empty"><b>Nothing here</b><span>No object of this type matches the filter.</span></div>';
       return;

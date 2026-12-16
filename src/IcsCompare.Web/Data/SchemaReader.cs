@@ -29,8 +29,7 @@ public sealed class SchemaReader
     public async Task<DatabaseSnapshot> ReadAsync(string connectionString, string side,
         IProgress<ReadProgress>? progress, CancellationToken ct)
     {
-        await using var conn = new SqlConnection(connectionString);
-        await conn.OpenAsync(ct);
+        await using var conn = await SqlSession.OpenAsync(connectionString, ct);
 
         var snapshot = new DatabaseSnapshot
         {
@@ -198,8 +197,7 @@ SELECT LOWER(rs.name + '.' + ro.name) AS obj,
     private static async Task<Dictionary<int, string>> ReadDefinitionsAsync(string cs, List<int> ids, CancellationToken ct)
     {
         var result = new Dictionary<int, string>(ids.Count);
-        await using var conn = new SqlConnection(cs);
-        await conn.OpenAsync(ct);
+        await using var conn = await SqlSession.OpenAsync(cs, ct);
         var sql = "SELECT m.object_id, m.definition FROM sys.sql_modules m WHERE m.object_id IN (" +
                   string.Join(",", ids.Select((_, i) => "@p" + i)) + ")";
         SqlGuard.AssertReadOnly(sql);

@@ -150,7 +150,9 @@ public static class DemoData
             ? "CREATE PROCEDURE dbo.SP_WS_ONLY\n    @ID int\nAS\nBEGIN\n    SET NOCOUNT ON;\n    SELECT  EMP_CODE,\n            EMP_NAME\n    FROM    dbo.ST_EMP\n    WHERE   EMP_CODE <> ''\n      AND   @ID > 0;\nEND"
             : "CREATE PROCEDURE dbo.SP_WS_ONLY\n    @ID int\nAS\nBEGIN\n  SET NOCOUNT ON;\n  SELECT EMP_CODE, EMP_NAME\n  FROM dbo.ST_EMP\n  WHERE EMP_CODE <> '' AND @ID > 0;\nEND");
         Unreadable("INFORMATION_MESSAGE",
-            "The module 'INFORMATION_MESSAGE' is encrypted. The definition cannot be read without the certificate.");
+            "The module 'INFORMATION_MESSAGE' is encrypted. The definition of an encrypted module cannot be read " +
+            "without the certificate it was encrypted with, so this object is compared as unreadable rather than as " +
+            "a difference, and no statement is generated for it.");
         Unreadable("ST_SAMY",
             "VIEW DEFINITION permission was denied on the object 'ST_SAMY', database '" + database + "'.");
         Code(ObjectKind.Procedure, "dbo", "SP_BIG", "CREATE PROCEDURE dbo.SP_BIG\nAS\nBEGIN\n    SET NOCOUNT ON;\n    SELECT COUNT(*) AS CNT FROM dbo.[سجل_المخزون];\nEND");

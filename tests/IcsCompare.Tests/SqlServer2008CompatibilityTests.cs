@@ -95,3 +95,47 @@ public class SqlServer2008CompatibilityTests
         Assert.DoesNotContain("includeSystem", probe, StringComparison.OrdinalIgnoreCase);
     }
 }
+
+/// <summary>
+/// Reading a module that touches an indexed view, a computed-column index or a filtered index fails
+/// unless the session carries the SET options it was created under. Every connection must therefore
+/// go through SqlSession, which sets them before anything is read.
+/// </summary>
+public class SessionOptionsTests
+{
+    private static string Root()
+    {
+        var dir = new DirectoryInfo(AppContext.BaseDirectory);
+        while (dir != null && !Directory.Exists(Path.Combine(dir.FullName, "src", "IcsCompare.Web"))) dir = dir.Parent;
+        Assert.NotNull(dir);
+        return dir!.FullName;
+    }
+
+    [Fact]
+    public void EveryConnectionOpensThroughTheSessionHelper()
+    {
+        var offenders = new List<string>();
+        foreach (var file in Directory.EnumerateFiles(Path.Combine(Root(), "src"), "*.cs", SearchOption.AllDirectories))
+        {
+            if (file.Contains(Path.DirectorySeparatorChar + "bin" + Path.DirectorySeparatorChar) ||
+                file.Contains(Path.DirectorySeparatorChar + "obj" + Path.DirectorySeparatorChar)) continue;
+            if (Path.GetFileName(file) == "SqlSession.cs") continue;
+            var text = File.ReadAllText(file);
+            if (text.Contains("new SqlConnection(")) offenders.Add(Path.GetFileName(file));
+        }
+        Assert.True(offenders.Count == 0,
+            "these files open a connection without the required session options: " + string.Join(", ", offenders));
+    }
+
+    [Fact]
+    public void TheRequiredSessionOptionsAreAllSet()
+    {
+        var text = File.ReadAllText(Path.Combine(Root(), "src", "IcsCompare.Web", "Data", "SqlSession.cs"));
+        foreach (var option in new[]
+        {
+            "SET ARITHABORT ON", "SET ANSI_NULLS ON", "SET ANSI_WARNINGS ON", "SET ANSI_PADDING ON",
+            "SET QUOTED_IDENTIFIER ON", "SET CONCAT_NULL_YIELDS_NULL ON", "SET NUMERIC_ROUNDABORT OFF"
+        })
+            Assert.Contains(option, text);
+    }
+}

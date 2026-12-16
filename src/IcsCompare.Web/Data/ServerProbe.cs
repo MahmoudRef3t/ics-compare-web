@@ -14,8 +14,7 @@ public static class ServerProbe
 {
     public static async Task<ServerInfo> ProbeAsync(string connectionString, CancellationToken ct = default)
     {
-        await using var conn = new SqlConnection(connectionString);
-        await conn.OpenAsync(ct);
+        await using var conn = await SqlSession.OpenAsync(connectionString, ct);
         const string sql = @"
 SELECT
     CONVERT(nvarchar(20), SERVERPROPERTY('ProductVersion')),
@@ -34,8 +33,7 @@ SELECT
 
     public static async Task<List<DatabaseEntry>> ListDatabasesAsync(string connectionString, CancellationToken ct = default)
     {
-        await using var conn = new SqlConnection(connectionString);
-        await conn.OpenAsync(ct);
+        await using var conn = await SqlSession.OpenAsync(connectionString, ct);
         const string sql = @"
 SELECT d.name,
        CONVERT(nvarchar(60), d.state_desc),
