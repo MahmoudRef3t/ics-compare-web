@@ -32,7 +32,7 @@ try
     // before the list means anything: a fresh container holds nothing but the four system
     // databases, and an empty list would prove nothing about the filter.
     var scratch = "IcsScratchPicker";
-    CreateDatabase(masterCs, scratch);
+    CreateDatabase(masterCs, scratch, failures);
     try
     {
         var databases = await ServerProbe.ListDatabasesAsync(masterCs);
@@ -60,8 +60,8 @@ catch (Exception ex)
     failures.Add("connect path threw " + ex.GetType().Name + ": " + ex.Message);
 }
 
-CreateDatabase(masterCs, sourceDb);
-CreateDatabase(masterCs, targetDb);
+CreateDatabase(masterCs, sourceDb, failures);
+CreateDatabase(masterCs, targetDb, failures);
 var srcCs = WithDatabase(masterCs, sourceDb);
 var tgtCs = WithDatabase(masterCs, targetDb);
 
@@ -82,8 +82,8 @@ sw.Stop();
 Console.WriteLine($"counts {source.Stats.CountPhaseMs} ms / {target.Stats.CountPhaseMs} ms");
 Console.WriteLine($"read   {source.Stats.ReadPhaseMs} ms / {target.Stats.ReadPhaseMs} ms");
 
-var catalogProcedures = Scalar(srcCs, "SELECT COUNT(*) FROM sys.procedures WHERE is_ms_shipped = 0");
-var catalogTables = Scalar(srcCs, "SELECT COUNT(*) FROM sys.tables WHERE is_ms_shipped = 0");
+var catalogProcedures = Scalar(srcCs, "SELECT COUNT(*) FROM sys.procedures WHERE is_ms_shipped = 0", failures);
+var catalogTables = Scalar(srcCs, "SELECT COUNT(*) FROM sys.tables WHERE is_ms_shipped = 0", failures);
 Check(source.CountOf(ObjectKind.Procedure) == catalogProcedures,
     $"procedure count matches the catalog ({source.CountOf(ObjectKind.Procedure)} vs {catalogProcedures})");
 Check(source.CountOf(ObjectKind.Table) == catalogTables,
@@ -237,7 +237,7 @@ Check(finalDiffs.Count == 0,
 
 // ---- sync stage: the executor applies a generated script, statement by statement -----------
 var syncDb = "CompareSyncTarget";
-CreateDatabase(masterCs, syncDb);
+CreateDatabase(masterCs, syncDb, failures);
 RunScript(WithDatabase(masterCs, syncDb), Path.Combine(root, "tests/sql/fixture-target.sql"), failures);
 RunScript(WithDatabase(masterCs, syncDb), Path.Combine(root, "tests/sql/fixture-bulk.sql"), failures);
 var syncCs = WithDatabase(masterCs, syncDb);
@@ -352,10 +352,10 @@ var brokenError = (brokenOutcome?.Error ?? "").Trim();
 Check(brokenError.Length > 0, "the failure carries a message from the server, not an empty string");
 Check(brokenError.Contains("SYNC_ROLLBACK_MISSING", StringComparison.OrdinalIgnoreCase),
     "the server's own message names the object that was missing: " + brokenError);
-Check(Scalar(masterCs, $"SELECT COUNT(*) FROM [{syncDb}].sys.tables WHERE name = '{probeTable}'") == 1,
+Check(Scalar(masterCs, $"SELECT COUNT(*) FROM [{syncDb}].sys.tables WHERE name = '{probeTable}'", failures) == 1,
     "the table created by the first statement is still there: a failing statement does not take back what already applied");
 Check(partialRun.Statements.Any(x => x.Index == 2 && x.Ok), "the statement after the failure still ran");
-Check(Scalar(masterCs, $"SELECT COUNT(*) FROM [{syncDb}].sys.tables WHERE name = '{probeTable2}'") == 1,
+Check(Scalar(masterCs, $"SELECT COUNT(*) FROM [{syncDb}].sys.tables WHERE name = '{probeTable2}'", failures) == 1,
     "the table created after the failure is there too");
 Check(partialRun.Statements.Count(x => x.Ok) == 2 && partialRun.Statements.Count(x => !x.Ok && !x.Skipped) == 1,
     "the report counts 2 applied and 1 failed");
@@ -376,7 +376,7 @@ Check(undoText.Contains("-- undo statements: 2", StringComparison.OrdinalIgnoreC
 // and the way back works: running the undo script leaves the target as it was before the run
 if (partialRun.UndoFile != null && File.Exists(partialRun.UndoFile))
     RunScript(syncCs, partialRun.UndoFile, failures);
-Check(Scalar(masterCs, $"SELECT COUNT(*) FROM [{syncDb}].sys.tables WHERE name IN ('{probeTable}','{probeTable2}')") == 0,
+Check(Scalar(masterCs, $"SELECT COUNT(*) FROM [{syncDb}].sys.tables WHERE name IN ('{probeTable}','{probeTable2}')", failures) == 0,
     "running the undo script puts the target back: both applied tables are gone");
 
 // the verb is decided against the target's own catalog, not against what the comparison believed.
@@ -407,7 +407,7 @@ Check((verbOutcome?.Rewritten ?? "").Contains("ALTER", StringComparison.OrdinalI
 // sent: the run holds it back and says why.
 RunScript(syncCs, Path.Combine(root, "tests/sql/manual-probe.sql"), failures);
 var manualTable = "SYNC_MANUAL_PROBE";
-Check(Scalar(masterCs, $"SELECT COUNT(*) FROM [{syncDb}].sys.tables WHERE name = '{manualTable}'") == 1,
+Check(Scalar(masterCs, $"SELECT COUNT(*) FROM [{syncDb}].sys.tables WHERE name = '{manualTable}'", failures) == 1,
     "the probe table for the manual-step check exists and holds a row");
 Check(ManualSteps.IsNotNullColumnAdd("ALTER TABLE [dbo].[" + manualTable + "] ADD [X] INT NOT NULL;\nGO", out var parsedTable) &&
       parsedTable == "dbo." + manualTable.ToLowerInvariant(),
@@ -445,7 +445,7 @@ Check(!manualRun.Ok, "a run that had to hold a statement back is not reported as
 Check(manualOutcome != null && manualOutcome.Skipped &&
       (manualOutcome.Error ?? "").Contains("NOT NULL", StringComparison.OrdinalIgnoreCase),
     "the NOT NULL column add is reported as not run, with the reason: " + (manualOutcome?.Error ?? "none"));
-Check(Scalar(masterCs, $"SELECT COUNT(*) FROM [{syncDb}].sys.columns WHERE object_id = OBJECT_ID('[{syncDb}].dbo.{manualTable}') AND name = 'X'") == 0,
+Check(Scalar(masterCs, $"SELECT COUNT(*) FROM [{syncDb}].sys.columns WHERE object_id = OBJECT_ID('[{syncDb}].dbo.{manualTable}') AND name = 'X'", failures) == 0,
     "the statement was never sent, so the column is not there");
 
 var rejected = false;
@@ -584,7 +584,13 @@ static ConnectionRequest RequestFor(string cs, string database)
     };
 }
 
-static void CreateDatabase(string masterCs, string name)
+static void CreateDatabase(string masterCs, string name, List<string> failures)
+{
+    try { CreateDatabaseCore(masterCs, name); }
+    catch (Exception ex) { failures.Add($"database {name} could not be prepared: {ex.Message}"); }
+}
+
+static void CreateDatabaseCore(string masterCs, string name)
 {
     using var conn = new SqlConnection(masterCs);
     conn.Open();
@@ -621,27 +627,45 @@ static void RunScript(string cs, string path, List<string> failures)
 {
     if (!File.Exists(path)) { failures.Add("fixture not found: " + path); return; }
     var text = File.ReadAllText(path);
+    // The app's own splitter, not a second copy of it: a GO inside a block comment, a line comment
+    // or a literal is not a separator, and the harness has to split exactly the way the product does.
+    var batches = SyncRunner.Batches(text);
     using var conn = new SqlConnection(cs);
-    conn.Open();
-    foreach (var batch in SplitBatches(text))
+    try { conn.Open(); }
+    catch (Exception ex) { failures.Add("fixture " + Path.GetFileName(path) + ": cannot open the database: " + ex.Message); return; }
+    var n = 0;
+    foreach (var batch in batches)
     {
-        if (string.IsNullOrWhiteSpace(batch)) continue;
-        using var cmd = new SqlCommand(batch, conn) { CommandTimeout = 300 };
-        cmd.ExecuteNonQuery();
+        n++;
+        try
+        {
+            using var cmd = new SqlCommand(batch, conn) { CommandTimeout = 300 };
+            cmd.ExecuteNonQuery();
+        }
+        catch (Exception ex)
+        {
+            // a fixture that does not apply is a failed assertion with the server's own words,
+            // never an unhandled exception that takes the whole run down
+            var head = batch.Trim().Replace("\n", " ");
+            if (head.Length > 160) head = head[..160] + "...";
+            failures.Add($"fixture {Path.GetFileName(path)} batch {n} failed: {ex.Message} :: {head}");
+            return;
+        }
     }
 }
 
 static int Apply(string cs, SyncScript script, List<string> failures)
 {
-    var order = new[] { "Drop", "Create", "Alter", "Index and keys", "Permissions" };
     int ok = 0;
     using var conn = new SqlConnection(cs);
     conn.Open();
-    foreach (var group in order)
+    // The statements are already in the order the app runs them (drops, then columns, then keys
+    // and indexes, then views, then procedures, then permissions). The harness must not re-sort
+    // them by group, or it stops proving the order the product actually uses.
     {
-        foreach (var st in script.Statements.Where(s => s.Group == group))
+        foreach (var st in script.Statements)
         {
-            var batches = SplitBatches(st.Text).Where(b => !string.IsNullOrWhiteSpace(b)).ToList();
+            var batches = SyncRunner.Batches(st.Text).Where(b => !string.IsNullOrWhiteSpace(b)).ToList();
             try
             {
                 foreach (var batch in batches)
@@ -662,25 +686,19 @@ static int Apply(string cs, SyncScript script, List<string> failures)
     return ok;
 }
 
-static IEnumerable<string> SplitBatches(string text)
+static int Scalar(string cs, string sql, List<string> failures)
 {
-    var sb = new StringBuilder();
-    foreach (var line in text.Replace("\r\n", "\n").Split('\n'))
+    // a catalog query that fails is a failed assertion with the server's words, not a crash
+    try
     {
-        if (line.Trim().Equals("GO", StringComparison.OrdinalIgnoreCase))
-        {
-            yield return sb.ToString();
-            sb.Clear();
-        }
-        else sb.AppendLine(line);
+        using var conn = new SqlConnection(cs);
+        conn.Open();
+        using var cmd = new SqlCommand(sql, conn);
+        return Convert.ToInt32(cmd.ExecuteScalar());
     }
-    if (sb.Length > 0) yield return sb.ToString();
-}
-
-static int Scalar(string cs, string sql)
-{
-    using var conn = new SqlConnection(cs);
-    conn.Open();
-    using var cmd = new SqlCommand(sql, conn);
-    return Convert.ToInt32(cmd.ExecuteScalar());
+    catch (Exception ex)
+    {
+        failures.Add("catalog query failed: " + ex.Message + " :: " + sql.Replace("\n", " "));
+        return -1;
+    }
 }
