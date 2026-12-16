@@ -67,6 +67,11 @@
     $('sys' + cap(k)).addEventListener('change', () => { if (sides[k].dbs.length) loadDatabases(k); });
   }
 
+  $('testBoth').addEventListener('click', async () => {
+    $('testBoth').disabled = true;
+    try { await test('src'); await test('tgt'); } finally { $('testBoth').disabled = false; }
+  });
+
   function setAuth(k, auth) {
     const s = sides[k];
     s.auth = auth;
@@ -257,6 +262,7 @@
   async function loadSummary() {
     const r = await fetch('api/summary/' + state.jobId);
     const s = await r.json();
+    document.querySelector('.conns').classList.add('compact');
     $('summary').classList.remove('hide');
     $('cSame').textContent = fmt(s.counts.same);
     $('cDiff').textContent = fmt(s.counts.different);
@@ -267,6 +273,7 @@
     $('stateSource').textContent = 'read in ' + (s.readMs / 1000).toFixed(1) + ' s';
     $('stateTarget').textContent = 'compared in ' + (s.compareMs / 1000).toFixed(2) + ' s';
     renderRail(s.kinds);
+    updateCompareState();
     if (!state.kind) { const first = s.kinds.find((k) => k.count > 0); if (first) state.kind = first.kind; }
     if (!pageQuery.get('demo')) loadObjects();
   }

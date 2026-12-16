@@ -28,15 +28,30 @@ try
     Check(!string.IsNullOrEmpty(info.Version), "server properties are read without a null cast");
     Check(info.MajorVersion >= 12, "major version is resolved (falls back to ProductVersion when the property is NULL)");
 
-    var databases = await ServerProbe.ListDatabasesAsync(masterCs);
-    Console.WriteLine("databases visible: " + string.Join(", ", databases.Select(d => d.Name).Take(12)));
-    Check(databases.Count > 0, "database list comes back from the server");
-    var system = new[] { "master", "model", "msdb", "tempdb" };
-    Check(!databases.Any(d => system.Contains(d.Name, StringComparer.OrdinalIgnoreCase)),
-        "the default database list has no system databases in it");
-    var withSystem = await ServerProbe.ListDatabasesAsync(masterCs, includeSystem: true);
-    Check(withSystem.Any(d => d.Name.Equals("master", StringComparison.OrdinalIgnoreCase)),
-        "the show-system-databases option brings master back");
+    // The picker lists only databases a login can open, so a scratch user database has to exist
+    // before the list means anything: a fresh container holds nothing but the four system
+    // databases, and an empty list would prove nothing about the filter.
+    var scratch = "IcsScratchPicker";
+    CreateDatabase(masterCs, scratch);
+    try
+    {
+        var databases = await ServerProbe.ListDatabasesAsync(masterCs);
+        Console.WriteLine("databases visible by default: " + string.Join(", ", databases.Select(d => d.Name).Take(12)));
+        Check(databases.Any(d => d.Name.Equals(scratch, StringComparison.OrdinalIgnoreCase)),
+            "the default database list contains a user database that exists on the server");
+        var system = new[] { "master", "model", "msdb", "tempdb" };
+        Check(!databases.Any(d => system.Contains(d.Name, StringComparer.OrdinalIgnoreCase)),
+            "the default database list has no system databases in it");
+        var withSystem = await ServerProbe.ListDatabasesAsync(masterCs, includeSystem: true);
+        Check(withSystem.Any(d => d.Name.Equals(scratch, StringComparison.OrdinalIgnoreCase)),
+            "the show-system-databases list still contains that user database");
+        Check(withSystem.Any(d => d.Name.Equals("master", StringComparison.OrdinalIgnoreCase)),
+            "master appears only when the show-system-databases option is on");
+    }
+    finally
+    {
+        DropDatabase(masterCs, scratch);
+    }
 }
 catch (Exception ex)
 {
@@ -291,6 +306,19 @@ BEGIN
     DROP DATABASE [{name}];
 END
 CREATE DATABASE [{name}];", conn);
+    cmd.ExecuteNonQuery();
+}
+
+static void DropDatabase(string masterCs, string name)
+{
+    using var conn = new SqlConnection(masterCs);
+    conn.Open();
+    using var cmd = new SqlCommand($@"
+IF DB_ID(N'{name}') IS NOT NULL
+BEGIN
+    ALTER DATABASE [{name}] SET SINGLE_USER WITH ROLLBACK IMMEDIATE;
+    DROP DATABASE [{name}];
+END", conn);
     cmd.ExecuteNonQuery();
 }
 

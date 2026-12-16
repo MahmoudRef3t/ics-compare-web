@@ -3,7 +3,7 @@
 }
 <div class="app">
     <header class="topbar">
-        <div class="brand">Schema Compare<span class="tag">schema only, never data</span></div>
+        <div class="brand">Schema Compare<span class="tag">reads schema only</span></div>
         <div class="topright">
             <span class="preview hide" id="sampleTag">SAMPLE DATA</span>
             <div class="seg" id="themeToggle"><span class="on" data-theme="light">Light</span><span data-theme="dark">Dark</span></div>
@@ -12,33 +12,38 @@
 
     <section class="conns">
         <div class="conn" id="cardSource">
-            <div class="conn-head"><span class="dot idle" id="dotSource"></span><span class="lbl">SOURCE</span><span class="conn-state" id="stateSource">not connected</span></div>
+            <div class="conn-head">
+                <span class="lbl">Source</span>
+                <span class="conn-state">where the truth is</span>
+                <span class="dot idle" id="dotSource"></span>
+                <span class="conn-state" id="stateSource">not connected</span>
+            </div>
 
             <div class="conn-form" id="formSource">
-                <div class="field wide">
-                    <label for="srcServer">SERVER</label>
+                <div class="field">
+                    <label for="srcServer">Server</label>
                     <input id="srcServer" placeholder="SERVER\INSTANCE" autocomplete="off" spellcheck="false" />
                     <span class="err" id="errSrcServer"></span>
                 </div>
-                <div class="field wide">
-                    <label>AUTHENTICATION</label>
+                <div class="field">
+                    <label>Sign in with</label>
                     <div class="authpick" id="srcAuthPick">
-                        <button type="button" class="authbtn on" data-auth="sql">SQL Server authentication</button>
-                        <button type="button" class="authbtn" data-auth="windows">Windows authentication</button>
+                        <button type="button" class="authbtn on" data-auth="sql">SQL Server login</button>
+                        <button type="button" class="authbtn" data-auth="windows">Windows</button>
                     </div>
                     <span class="err" id="errSrcAuth"></span>
                 </div>
-                <div class="field" id="srcUserField"><label for="srcUser">USER NAME</label><input id="srcUser" autocomplete="off" spellcheck="false" /><span class="err" id="errSrcUser"></span></div>
-                <div class="field" id="srcPassField"><label for="srcPass">PASSWORD</label><input id="srcPass" type="password" autocomplete="off" /><span class="err" id="errSrcPass"></span></div>
-                <div class="field wide">
+                <div class="field" id="srcUserField"><label for="srcUser">User</label><input id="srcUser" autocomplete="off" spellcheck="false" /><span class="err" id="errSrcUser"></span></div>
+                <div class="field" id="srcPassField"><label for="srcPass">Password</label><input id="srcPass" type="password" autocomplete="off" /><span class="err" id="errSrcPass"></span></div>
+                <div class="field">
                     <div class="loadrow">
                         <button class="btn" id="loadSource">Load databases</button>
                         <span class="conn-msg" id="msgSource"></span>
                     </div>
                     <span class="err" id="errSrcServer2"></span>
                 </div>
-                <div class="field wide hide" id="dbFieldSource">
-                    <label>DATABASE</label>
+                <div class="field hide" id="dbFieldSource">
+                    <label>Database</label>
                     <input id="dbFilterSource" class="dbfilter" placeholder="Filter databases" autocomplete="off" />
                     <div class="dblist" id="dbListSource"></div>
                     <label class="systoggle"><input type="checkbox" id="sysSource" /> Show system databases (master, model, msdb, tempdb)</label>
@@ -53,43 +58,43 @@
 
             <div class="conn-foot">
                 <span class="picked" id="pickedSource">No database selected</span>
-                <button class="btn ghost small" id="testSource">Test connection</button>
+                <button class="btn small ghost" id="testSource">Test</button>
             </div>
         </div>
 
-        <div class="conn-mid">
-            <button class="btn primary" id="compareBtn" disabled>Compare</button>
-            <button class="btn ghost hide" id="resetBtn">Reset</button>
-        </div>
-
         <div class="conn" id="cardTarget">
-            <div class="conn-head"><span class="dot idle" id="dotTarget"></span><span class="lbl">TARGET</span><span class="conn-state" id="stateTarget">not connected</span></div>
+            <div class="conn-head">
+                <span class="lbl">Target</span>
+                <span class="conn-state">where it should match</span>
+                <span class="dot idle" id="dotTarget"></span>
+                <span class="conn-state" id="stateTarget">not connected</span>
+            </div>
 
             <div class="conn-form" id="formTarget">
-                <div class="field wide">
-                    <label for="tgtServer">SERVER</label>
+                <div class="field">
+                    <label for="tgtServer">Server</label>
                     <input id="tgtServer" placeholder="SERVER\INSTANCE" autocomplete="off" spellcheck="false" />
                     <span class="err" id="errTgtServer"></span>
                 </div>
-                <div class="field wide">
-                    <label>AUTHENTICATION</label>
+                <div class="field">
+                    <label>Sign in with</label>
                     <div class="authpick" id="tgtAuthPick">
-                        <button type="button" class="authbtn on" data-auth="sql">SQL Server authentication</button>
-                        <button type="button" class="authbtn" data-auth="windows">Windows authentication</button>
+                        <button type="button" class="authbtn on" data-auth="sql">SQL Server login</button>
+                        <button type="button" class="authbtn" data-auth="windows">Windows</button>
                     </div>
                     <span class="err" id="errTgtAuth"></span>
                 </div>
-                <div class="field" id="tgtUserField"><label for="tgtUser">USER NAME</label><input id="tgtUser" autocomplete="off" spellcheck="false" /><span class="err" id="errTgtUser"></span></div>
-                <div class="field" id="tgtPassField"><label for="tgtPass">PASSWORD</label><input id="tgtPass" type="password" autocomplete="off" /><span class="err" id="errTgtPass"></span></div>
-                <div class="field wide">
+                <div class="field" id="tgtUserField"><label for="tgtUser">User</label><input id="tgtUser" autocomplete="off" spellcheck="false" /><span class="err" id="errTgtUser"></span></div>
+                <div class="field" id="tgtPassField"><label for="tgtPass">Password</label><input id="tgtPass" type="password" autocomplete="off" /><span class="err" id="errTgtPass"></span></div>
+                <div class="field">
                     <div class="loadrow">
                         <button class="btn" id="loadTarget">Load databases</button>
                         <span class="conn-msg" id="msgTarget"></span>
                     </div>
                     <span class="err" id="errTgtServer2"></span>
                 </div>
-                <div class="field wide hide" id="dbFieldTarget">
-                    <label>DATABASE</label>
+                <div class="field hide" id="dbFieldTarget">
+                    <label>Database</label>
                     <input id="dbFilterTarget" class="dbfilter" placeholder="Filter databases" autocomplete="off" />
                     <div class="dblist" id="dbListTarget"></div>
                     <label class="systoggle"><input type="checkbox" id="sysTarget" /> Show system databases (master, model, msdb, tempdb)</label>
@@ -104,41 +109,47 @@
 
             <div class="conn-foot">
                 <span class="picked" id="pickedTarget">No database selected</span>
-                <button class="btn ghost small" id="testTarget">Test connection</button>
+                <button class="btn small ghost" id="testTarget">Test</button>
             </div>
         </div>
     </section>
 
-    <div class="crednote" id="credNote"><b>Schema only.</b> This tool reads the system catalog views and module definitions. It never reads a row from your tables. The password is remembered on this machine, encrypted with ASP.NET Core Data Protection, never in plain text and never logged.</div>
+    <div class="actionbar">
+        <button class="btn primary" id="compareBtn" disabled>Compare schemas</button>
+        <button class="btn" id="testBoth">Test both</button>
+        <button class="btn ghost hide" id="resetBtn">Reset</button>
+        <span class="chip-schema">Reads schema only</span>
+        <span class="crednote" id="credNote" style="margin:0;padding:0;flex:1;min-width:220px">The password is remembered on this machine, encrypted with ASP.NET Core Data Protection. It is never stored in plain text, never logged, and never sent back to this page.</span>
+    </div>
 
     <section class="summary hide" id="summary">
-        <div class="sum-cell act" data-status="all"><span class="swatch" style="background:var(--same)"></span><span class="n" id="cSame">0</span><span class="k">Same</span></div>
-        <div class="sum-cell" data-status="different"><span class="swatch" style="background:var(--diff)"></span><span class="n" id="cDiff">0</span><span class="k">Different</span></div>
-        <div class="sum-cell" data-status="onlysource"><span class="swatch" style="background:var(--src)"></span><span class="n" id="cSrc">0</span><span class="k">Only in source</span></div>
-        <div class="sum-cell" data-status="onlytarget"><span class="swatch" style="background:var(--tgt)"></span><span class="n" id="cTgt">0</span><span class="k">Only in target</span></div>
-        <div class="sum-cell" data-status="failed"><span class="swatch" style="background:var(--fail)"></span><span class="n" id="cFail">0</span><span class="k">Failed</span></div>
+        <div class="sum-cell act" data-status="all"><span class="n" id="cSame">0</span><span class="k">Same</span><span class="swatch" style="background:var(--same)"></span></div>
+        <div class="sum-cell" data-status="different"><span class="n" id="cDiff">0</span><span class="k">Different</span></div>
+        <div class="sum-cell" data-status="onlysource"><span class="n" id="cSrc">0</span><span class="k">Only in source</span></div>
+        <div class="sum-cell" data-status="onlytarget"><span class="n" id="cTgt">0</span><span class="k">Only in target</span></div>
+        <div class="sum-cell" data-status="failed"><span class="n" id="cFail">0</span><span class="k">Failed</span></div>
         <div class="sum-cell"><span class="n" id="cTotal">0</span><span class="k">objects</span></div>
     </section>
 
     <main class="work">
         <aside class="rail" id="rail">
-            <div class="rail-h">OBJECT TYPES</div>
-            <div id="railRows" style="padding:0 16px;font-size:12px;color:var(--muted)">Nothing read yet.</div>
+            <div class="rail-h">Object types</div>
+            <div id="railRows">Nothing read yet.</div>
         </aside>
 
         <div class="list">
             <div class="list-h">
-                <div class="search"><input id="search" placeholder="Search objects" autocomplete="off" style="border:none;outline:none;background:transparent;font:inherit;font-size:12px;width:100%;color:inherit" /></div>
+                <div class="search"><input id="search" placeholder="Search objects" autocomplete="off" style="border:none;outline:none;background:transparent;font:inherit;font-size:14px;width:100%;color:inherit" /></div>
                 <div class="chips" id="chips"></div>
             </div>
             <div class="list-meta"><span id="listKind">Objects</span><span id="listCount"></span></div>
             <div class="rows" id="rows">
-                <div class="empty"><b>No comparison yet</b><span>Choose a server and a database on each side, then press Compare.</span></div>
+                <div class="empty"><b>No comparison yet</b><span>Pick a database on each side, then press Compare schemas.</span></div>
             </div>
         </div>
 
         <div class="detail" id="detail">
-            <div class="empty"><b>Nothing selected</b><span>The difference for the selected object appears here.</span></div>
+            <div class="empty" style="border:0;background:transparent"><b>Nothing selected</b><span>The difference for the selected object appears here.</span></div>
         </div>
     </main>
 
@@ -148,15 +159,15 @@
             <span class="counts mono" id="scriptArrow"></span>
             <span class="counts"><b id="scriptCount">0</b> statements &middot; <b id="scriptDestructive">0</b> destructive excluded</span>
             <div class="dr-acts">
-                <button class="btn" id="copyScript">Copy</button>
-                <button class="btn" id="downloadScript">Download .sql</button>
-                <button class="btn ghost" id="closeDrawer">Close</button>
+                <button class="btn small" id="copyScript">Copy</button>
+                <button class="btn small" id="downloadScript">Download .sql</button>
+                <button class="btn small ghost" id="closeDrawer">Close</button>
             </div>
         </div>
         <div class="dr-tabs" id="scriptTabs"></div>
         <div class="dr-b">
             <div class="stmts" id="scriptList"></div>
-            <div class="prev" id="scriptPreview"><div class="prev-h">PREVIEW</div><pre id="scriptPreviewBody"></pre></div>
+            <div class="prev" id="scriptPreview"><div class="prev-h">Preview</div><pre id="scriptPreviewBody"></pre></div>
         </div>
         <div class="dr-foot">
             <span class="box"></span>
