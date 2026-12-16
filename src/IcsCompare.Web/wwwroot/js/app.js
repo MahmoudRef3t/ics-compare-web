@@ -11,7 +11,7 @@
   const facetClass = (s) => ({ same: 'same', changed: 'diff', added: 'src', removed: 'tgt' }[s] || 'same');
   const facetLabel = (s) => ({ same: 'Same', changed: 'Changed', added: 'Added', removed: 'Removed' }[s] || s);
 
-  const state = { jobId: null, kind: null, status: 'differences', q: '', selected: null, selectedObj: null, showAll: false, script: null, scriptGroup: null, compared: {} };
+  const state = { jobId: null, kind: null, status: 'differences', q: '', selected: null, selectedObj: null, showAll: false, script: null, scriptGroup: null, compared: {}, rows: [], readAt: null, lastRun: null };
 
   const sides = {
     src: { name: 'Source', server: '', auth: 'sql', user: '', pass: '', storedPass: false, passFrom: null, dbs: [], db: '', connected: false, busy: false, own: false, edition: '' },
@@ -624,17 +624,18 @@
     const frow = $('filterRow' + c), btn = $('chip' + c), srvEl = $('pickSrv' + c);
     const caret = '<svg class="cv" viewBox="0 0 10 6" fill="none" stroke="currentColor" stroke-width="1.6" stroke-linecap="round"><path d="M1 1l4 4 4-4"/></svg>';
     if (s.connected) {
-      chip.innerHTML = '<span class="dot"></span><span class="srv">' + esc(s.server) + '</span>' +
-        (s.edition ? '<span class="ed">' + esc(s.edition) + '</span>' : '') +
-        '<span class="sep"></span><span class="dbn">' + esc(s.db || 'choose a database') + '</span>' + caret;
+      // the database on top, the connection it came from underneath, the way the reference has it
+      const login = s.auth === 'windows' ? 'Windows login' : ('SQL login' + (s.user ? ' \u00b7 ' + s.user : ''));
+      chip.innerHTML = '<span class="cnm">' + esc(s.db || 'choose a database') + '</span>' +
+        '<span class="ccx">' + esc(s.server) + (s.edition ? ' \u00b7 ' + esc(s.edition) : ' \u00b7 ' + esc(login)) + '</span>';
       if (btn) btn.classList.remove('off');
       if (creds && !creds.dataset.keep) creds.classList.add('hidden');
       if (frow) frow.classList.remove('hidden');
       if (srvEl) srvEl.textContent = s.server + (s.edition ? ' \u00b7 ' + s.edition : '');
       if (cnt) cnt.textContent = s.dbs.length + ' database' + (s.dbs.length === 1 ? '' : 's');
     } else {
-      chip.innerHTML = '<span class="dot"></span><span class="srv">Not connected</span><span class="sep"></span>' +
-        '<span class="dbn">choose a server</span>' + caret;
+      chip.innerHTML = '<span class="cnm">Not connected</span>' +
+        '<span class="ccx">' + (s.busy ? 'connecting\u2026' : 'choose a server and database') + '</span>';
       if (btn) btn.classList.add('off');
       if (creds) creds.classList.remove('hidden');
       if (frow) frow.classList.add('hidden');
@@ -710,55 +711,150 @@
   const scrimEl = $('scrim');
   if (scrimEl) scrimEl.addEventListener('click', () => closePickers());
 
-  // the three numbers under the lists, plus the Run button's label
+  // the overflow menu: the theme, and forgetting what is saved
+  const moreBtn = $('moreBtn'), moreMenu = $('moreMenu');
+  if (moreBtn && moreMenu) {
+    moreBtn.addEventListener('click', (e) => {
+      e.stopPropagation();
+      const open = moreMenu.classList.contains('hidden');
+      moreMenu.classList.toggle('hidden', !open);
+      moreBtn.setAttribute('aria-expanded', open ? 'true' : 'false');
+    });
+    document.addEventListener('click', (e) => {
+      if (!e.target.closest || !e.target.closest('.overflow')) moreMenu.classList.add('hidden');
+    });
+  }
+  const forgetBtn = $('forgetBtn');
+  if (forgetBtn) forgetBtn.addEventListener('click', async () => {
+    moreMenu.classList.add('hidden');
+    try { await fetch('api/connection/forget', { method: 'POST' }); } catch { }
+    for (const k of ['src', 'tgt']) {
+      sides[k].storedPass = false;
+      sides[k].passFrom = null;
+      const p = $(k + 'Pass');
+      p.value = ''; p.placeholder = ''; delete p.dataset.stored;
+      const b = saveBox(k);
+      if (b) b.checked = false;
+    }
+    const note = $('credNote');
+    if (note) { note.textContent = 'The saved passwords are gone. The servers, logins and databases are still remembered.'; note.classList.remove('hide'); }
+  });
+
+  // list the databases of both sides again
+  const refreshBtn = $('refreshDbs');
+  if (refreshBtn) refreshBtn.addEventListener('click', async () => {
+    refreshBtn.disabled = true;
+    try {
+      for (const k of ['src', 'tgt']) {
+        if (!sides[k].busy) await loadDatabases(k, { quiet: true });
+      }
+    } finally { refreshBtn.disabled = false; }
+  });
+
+  // The hero carries the one number that matters - objects changed - and everything around it is
+  // derived from the same result: the split, the changes inside those objects, and the strip.
   function paintFooter() {
     const sum = state.summary;
-    const dash = '&mdash;';
-    $('sObj').innerHTML = sum ? fmt(sum.counts.total) : dash;
-    $('sObjSub').textContent = sum
-      ? 'target ' + fmt(sum.counts.total - sum.counts.onlySource) +
-        (sum.counts.failed ? ' \u00b7 ' + fmt(sum.counts.failed) + ' could not be read' : '')
-      : '';
-    // One number for "differences", and its parts add up to it: changed + missing + extra + unread.
-    // Every part is objects. The changes inside those objects are a different number, on their own
-    // line, and are never called differences.
-    const diffTotal = sum ? sum.counts.different + sum.counts.onlySource + sum.counts.onlyTarget + (sum.counts.failed || 0) : 0;
-    $('sDiff').innerHTML = sum ? fmt(diffTotal) : dash;
-    $('sDiffSub').textContent = sum
-      ? (fmt(sum.counts.different) + ' changed \u00b7 ' + fmt(sum.counts.onlySource) + ' missing \u00b7 ' +
-         fmt(sum.counts.onlyTarget) + ' extra \u00b7 ' + fmt(sum.counts.failed || 0) + ' could not be read')
-      : '';
+    const dash = '\u2014';
+    const c = sum ? sum.counts : null;
+    const diffTotal = c ? c.different + c.onlySource + c.onlyTarget + (c.failed || 0) : 0;
+
+    const num = $('sDiff'); if (num) num.textContent = c ? fmt(diffTotal) : dash;
+
+    // of N read, the two databases, and how long the whole thing took
+    const sub = $('sObjSub');
+    if (sub) {
+      sub.textContent = c
+        ? 'of ' + fmt(c.total) + ' read \u00b7 ' + ((sides.src && sides.src.db) || 'source') + ' to ' +
+          ((sides.tgt && sides.tgt.db) || 'target') + ' \u00b7 ' +
+          (((sum.readMs || 0) + (sum.compareMs || 0)) / 1000).toFixed(1) + ' s'
+        : 'Pick a database on each side, then press Compare.';
+    }
+
+    // the changes inside those objects: its own number, on its own line, never called a difference
     const chg = $('sDiffChg');
     if (chg) {
-      const c = sum && sum.changes ? sum.changes : null;
-      chg.textContent = c && c.objects
-        ? fmt(c.count) + ' change' + (c.count === 1 ? '' : 's') + ' inside ' +
-          (c.objects === 1 ? 'this object' : 'these ' + fmt(c.objects) + ' objects')
+      const k = sum && sum.changes ? sum.changes : null;
+      chg.textContent = k && k.objects
+        ? fmt(k.count) + ' change' + (k.count === 1 ? '' : 's') + ' inside ' +
+          (k.objects === 1 ? 'this object' : 'these ' + fmt(k.objects) + ' objects')
         : '';
     }
-    const destructive = syncState.items.filter((x) => x.destructive).length;
-    $('sStmt').innerHTML = sum ? fmt(syncState.selected.size) : dash;
-    $('sStmtSub').textContent = sum
-      ? (fmt(syncState.items.length) + ' statement' + (syncState.items.length === 1 ? '' : 's') + ' in the script' +
-         (destructive ? ' \u00b7 ' + destructive + ' destructive held back' : ''))
-      : '';
-    const ar = $('ar-n'); if (ar) ar.innerHTML = sum ? fmt(diffTotal) : dash;
+
+    const setNum = (id, v) => { const el = $(id); if (el) el.textContent = c ? fmt(v) : dash; };
+    setNum('hDiff', c ? c.different : 0);
+    setNum('hSrc', c ? c.onlySource : 0);
+    setNum('hTgt', c ? c.onlyTarget : 0);
+    setNum('hFail', c ? (c.failed || 0) : 0);
+    const fw = $('hFailWrap'); if (fw) fw.classList.toggle('hide', !(c && c.failed));
+
+    const ar = $('ar-n'); if (ar) ar.textContent = c ? fmt(diffTotal) : dash;
+
+    // the strip is sized by objects, one segment per part of the split
     const strip = $('strip');
     if (strip) {
-      strip.classList.remove('hidden');
-      // the strip is sized by objects, one segment per part of the split, in the same four colours
-      // as the badges. With nothing to show it stays neutral instead of painting a full red bar.
-      const c = sum ? sum.counts.different : 0, m = sum ? sum.counts.onlySource : 0;
-      const e = sum ? sum.counts.onlyTarget : 0, f = sum ? (sum.counts.failed || 0) : 0;
-      const tot = c + m + e + f;
-      if (sum && tot > 0) {
-        const a = (c * 100 / tot).toFixed(2), b = ((c + m) * 100 / tot).toFixed(2), d2 = ((c + m + e) * 100 / tot).toFixed(2);
-        strip.style.background = 'linear-gradient(90deg,#f9b44b 0 ' + a + '%,#f47166 ' + a + '% ' + b +
-          '%,#c3ccd9 ' + b + '% ' + d2 + '%,#b42318 ' + d2 + '% 100%)';
+      const a1 = c ? c.different : 0, a2 = c ? c.onlySource : 0, a3 = c ? c.onlyTarget : 0, a4 = c ? (c.failed || 0) : 0;
+      const tot = a1 + a2 + a3 + a4;
+      if (c && tot > 0) {
+        const p1 = (a1 * 100 / tot).toFixed(2), p2 = ((a1 + a2) * 100 / tot).toFixed(2), p3 = ((a1 + a2 + a3) * 100 / tot).toFixed(2);
+        strip.style.background = 'linear-gradient(90deg,#7c5cff 0 ' + p1 + '%,#f97316 ' + p1 + '% ' + p2 +
+          '%,#94a3b8 ' + p2 + '% ' + p3 + '%,#dc2626 ' + p3 + '% 100%)';
       } else {
         strip.style.background = 'rgba(120,132,150,.18)';
       }
     }
+
+    // the bottom bar: what is ticked, how long it took, and the machine it runs on
+    const picked = pickSummary();
+    const sel = $('selCount');
+    if (sel) {
+      sel.textContent = c
+        ? fmt(picked.objects) + ' of ' + fmt(diffTotal) + ' selected' +
+          (picked.statements ? ' \u00b7 ' + fmt(picked.statements) + ' statement' + (picked.statements === 1 ? '' : 's') : '')
+        : 'nothing selected';
+    }
+    const ht = $('heroTime');
+    if (ht) ht.textContent = c ? (((sum.readMs || 0) + (sum.compareMs || 0)) / 1000).toFixed(1) + ' s' : dash;
+    const mc = $('machine');
+    if (mc) mc.textContent = (sum && sum.machine) ? sum.machine : dash;
+
+    // when the two databases were read, so nothing on this screen can be mistaken for live
+    const ra = $('readAt');
+    if (ra) {
+      ra.textContent = c && state.readAt
+        ? 'Read at ' + state.readAt.toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit', hour12: false })
+        : 'Not compared yet';
+    }
+
+    // the quiet line: what starts unticked, what is hidden, and whether anything has been run
+    const note = $('footNote');
+    if (note) {
+      const bits = [];
+      if (c && c.onlyTarget) bits.push(fmt(c.onlyTarget) + ' removal' + (c.onlyTarget === 1 ? '' : 's') + ' from the target start unticked.');
+      if (c && c.same) bits.push(fmt(c.same) + ' identical object' + (c.same === 1 ? ' is' : 's are') + ' hidden.');
+      bits.push(state.lastRun || 'Nothing has been run.');
+      note.textContent = bits.join(' ');
+    }
+
+    const run = $('runBtn');
+    if (run) {
+      run.disabled = !c || picked.statements === 0;
+      run.title = picked.statements
+        ? 'Run ' + fmt(picked.statements) + ' statement' + (picked.statements === 1 ? '' : 's') + ' on the target database'
+        : 'Tick at least one object in the list first';
+    }
+  }
+
+  // what the bar counts: the objects ticked, and the statements those objects bring with them
+  function pickSummary() {
+    const names = new Set();
+    let statements = 0;
+    syncState.items.forEach((st) => {
+      if (!syncState.selected.has(st.index)) return;
+      statements++;
+      if (st.objectName) names.add(String(st.objectName).toLowerCase());
+    });
+    return { objects: names.size, statements: statements };
   }
 
   // One compare control, on the rail between the two sides: it runs the comparison, it carries the
@@ -774,8 +870,8 @@
     }
     const run = $('runBtn');
     if (run) {
-      const n = syncState.selected.size;
-      run.textContent = n ? 'Run ' + n + ' statement' + (n === 1 ? '' : 's') : 'Run';
+      const n = pickSummary().statements;
+      run.textContent = 'Run on target\u2026';
       run.disabled = !state.summary || n === 0;
     }
   }
@@ -901,6 +997,7 @@
     const s = await r.json();
     state.summary = s;
     state.comparing = false;
+    state.readAt = new Date();
 
     soft('progSource').classList.add('hide');
     soft('progTarget').classList.add('hide');
@@ -947,40 +1044,33 @@
     }
   }
 
-  function renderCounts(kinds) {
-    const sorted = [...(kinds || [])].sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind));
-    $('filterKind').innerHTML = '<option value="">all types</option>' +
-      sorted.map((k) => ({ kind: k.kind, n: kindCount(k, state.status) }))
-        .filter((k) => k.n > 0)
-        .map((k) => '<option value="' + esc(k.kind) + '">' + esc(k.kind) + ' (' + fmt(k.n) + ')</option>').join('');
-    $('filterKind').value = state.kind || '';
-    const cs = $('counts');
-    if (cs) [...cs.querySelectorAll('.cnt')].forEach((b) => b.classList.toggle('on', b.dataset.status === state.status));
-    paintKinds();
-  }
+  const KIND_LABEL = {
+    Table: 'Tables', View: 'Views', Procedure: 'Procedures', Function: 'Functions',
+    Trigger: 'Triggers', Sequence: 'Sequences', Synonym: 'Synonyms', Permission: 'Permissions'
+  };
 
-  // The kind card: the difference count split by type, biggest first. Every number here is objects,
-  // and they add up to the Differences card. Clicking a kind filters the list to it.
-  function paintKinds() {
+  // The type chips: one per kind with the number of objects the current view shows for it, and an
+  // "All" chip. Every number on them is objects, and they are the only type filter.
+  function renderCounts(kinds) {
     const box = $('kinds');
     if (!box) return;
-    const sum = state.summary;
-    if (!sum) { box.innerHTML = '<span class="khint">&mdash;</span>'; return; }
-    const rows = (sum.kinds || []).map((k) => ({ kind: k.kind, n: kindCount(k, 'differences') }))
-      .filter((k) => k.n > 0)
-      .sort((a, b) => b.n - a.n || KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind));
-    if (!rows.length) { box.innerHTML = '<span class="khint">none</span>'; return; }
-    box.innerHTML = rows.map((r) =>
-      '<button type="button" class="krow' + (state.kind === r.kind ? ' on' : '') + '" data-kind="' + esc(r.kind) + '"' +
-      ' title="' + esc(fmt(r.n) + ' ' + r.kind + (r.n === 1 ? '' : 's') + ' in the differences; click to show only these') + '">' +
-      '<span class="kn">' + esc(r.kind) + '</span><span class="kv">' + fmt(r.n) + '</span></button>').join('');
-    [...box.querySelectorAll('.krow')].forEach((b) => b.addEventListener('click', () => {
-      state.kind = state.kind === b.dataset.kind ? null : b.dataset.kind;
-      state.status = 'differences';
-      const fs = $('filterStatus'); if (fs) fs.value = state.status;
+    const rows = (kinds || []).map((k) => ({ kind: k.kind, n: kindCount(k, state.status) }))
+      .sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind));
+    const all = rows.reduce((n, k) => n + k.n, 0);
+    const chips = ['<button type="button" class="kchip' + (state.kind ? '' : ' on') + '" data-kind="">All <b>' + fmt(all) + '</b></button>'];
+    rows.forEach((k) => {
+      chips.push('<button type="button" class="kchip' + (state.kind === k.kind ? ' on' : '') + '" data-kind="' + esc(k.kind) + '">' +
+        esc(KIND_LABEL[k.kind] || k.kind) + ' <b>' + fmt(k.n) + '</b></button>');
+    });
+    box.innerHTML = chips.join('');
+    [...box.querySelectorAll('.kchip')].forEach((b) => b.addEventListener('click', () => {
+      state.kind = b.dataset.kind || null;
+      state.selected = null;
       renderCounts(state.summary ? state.summary.kinds : []);
       loadObjects();
     }));
+    const cs = $('counts');
+    if (cs) [...cs.querySelectorAll('.cnt')].forEach((b) => b.classList.toggle('on', b.dataset.status === state.status));
   }
 
   let listToken = 0;
@@ -990,33 +1080,132 @@
     const r = await fetch('api/objects/' + state.jobId + '?' + params);
     const j = await r.json();
     if (token !== listToken) return;
+    state.rows = j.items || [];
     // when a filter is narrowing the list, say so: "3 of 265", never a bare 3
     const dc = $('dcount');
     if (dc) {
       const sum = state.summary;
-      const total = sum ? sum.counts.different + sum.counts.onlySource + sum.counts.onlyTarget + (sum.counts.failed || 0) : 0;
+      const total = sum ? sum.counts.total : 0;
       const shown = j.count || 0;
-      dc.textContent = total && shown < total ? fmt(shown) + ' of ' + fmt(total) : fmt(shown);
+      dc.textContent = total ? fmt(shown) + ' of ' + fmt(total) : fmt(shown);
     }
-    if (!j.items.length) {
-      $('rows').innerHTML = '<div class="empty"><b>Nothing here</b><span>No object of this type matches the filter.</span></div>';
+    renderRows();
+  }
+
+  // The statements one object brings, additive only: a destructive statement is never picked up by a
+  // tick on a row, it stays held back until he asks for it.
+  function statementsFor(o) {
+    const full = (o.schema + '.' + o.name).toLowerCase();
+    return syncState.items.filter((st) => !st.destructive && String(st.objectName || '').toLowerCase() === full);
+  }
+
+  function rowPicked(o) {
+    const st = statementsFor(o);
+    return st.length > 0 && st.every((st2) => syncState.selected.has(st2.index));
+  }
+
+  function rowHtml(o) {
+    const st = statementsFor(o);
+    const on = st.length > 0 && st.every((x) => syncState.selected.has(x.index));
+    const cls = 'st-' + ({ different: 'diff', onlysource: 'src', onlytarget: 'tgt', failed: 'fail', same: 'same' }[o.status] || 'diff');
+    const right = (o.status === 'failed' && o.error)
+      ? '<span class="why" title="' + esc(o.error) + '">' + esc(o.error) + '</span>'
+      : (o.changes ? fmt(o.changes) : (o.status === 'onlysource' ? '+' : (o.status === 'onlytarget' ? '\u2013' : '')));
+    const tip = (o.status === 'failed' && o.error) ? o.error
+      : (o.changes ? fmt(o.changes) + ' ' + o.unit + (o.changes === 1 ? '' : 's') + ' changed inside this object'
+                   : (o.summary || ''));
+    return '<div class="r ' + cls + '" data-key="' + esc(o.key) + '" title="' + esc(tip) + '">' +
+      '<label class="cbx"' + (st.length ? ' title="Tick this object to include it in the run"' : ' title="Nothing to run for this object"') + '>' +
+      '<input type="checkbox" data-key="' + esc(o.key) + '"' + (on ? ' checked' : '') + (st.length ? '' : ' disabled') + ' /><span></span></label>' +
+      '<span class="nm">' + (String(o.schema).toLowerCase() === 'dbo' ? '' : '<span class="sch">' + esc(o.schema) + '.</span>') + esc(o.name) + '</span>' +
+      '<span class="ch">' + right + '</span></div>';
+  }
+
+  // One group per type, a sticky header per group carrying its count, then its rows.
+  function renderRows() {
+    const rows = state.rows || [];
+    const box = $('rows');
+    if (!box) return;
+    if (!rows.length) {
+      box.innerHTML = '<div class="empty"><b>Nothing here</b><span>No object of this type matches the filter.</span></div>';
+      syncPickAll();
+      paintFooter();
       return;
     }
-    $('rows').innerHTML = j.items.map((o) =>
-      '<div class="r ' + (state.selected === o.key ? 'on ' : '') + '" data-key="' + esc(o.key) + '" title="' + esc(o.summary || '') + '">' +
-      '<span class="dot ' + (ST_DOT[o.status] || 'ex') + '"></span>' +
-      '<span class="c1"><span class="nm"><span class="sch">' + esc(o.schema) + '.</span>' + esc(o.name) + '</span>' +
-      '<span class="ty">' + esc(shortType(o.kind)) + '</span></span>' +
-      '<span class="c2">' + (o.status === 'failed' && o.error
-        ? '<span class="why" title="' + esc(o.error) + '">' + esc(o.error) + '</span>'
-        : (o.changes ? '<span class="cchg" title="' + esc(fmt(o.changes) + ' ' + o.unit + (o.changes === 1 ? '' : 's') + ' changed inside this object') + '">' +
-            esc(fmt(o.changes) + ' ' + o.unit + (o.changes === 1 ? '' : 's')) + '</span>' : '')) + '</span>' +
-      '<span class="bdg ' + (ST_BDG[o.status] || 'ex') + '">' + (o.status === 'different' ? 'Changed' : label(o.status)) + '</span></div>').join('');
-
-
-    [...$('rows').querySelectorAll('.r')].forEach((el) => el.addEventListener('click', () => select(el.dataset.key, el)));
+    // grouped by what happened to the object: the type is already the chip row above
+    const GROUPS = [
+      ['different', 'Different', 'diff'],
+      ['onlysource', 'Only in source', 'src'],
+      ['onlytarget', 'Only in target', 'tgt'],
+      ['failed', 'Could not be read', 'fail'],
+      ['same', 'Same', 'same']
+    ];
+    const html = [];
+    GROUPS.forEach(([status, label, cls]) => {
+      const items = rows.filter((o) => o.status === status);
+      if (!items.length) return;
+      html.push('<div class="grp"><i class="gd ' + cls + '"></i><span class="gn">' + esc(label) + '</span>' +
+        '<span class="gc">' + fmt(items.length) + '</span></div>');
+      items.forEach((o) => html.push(rowHtml(o)));
+    });
+    // anything the five groups do not cover still has to appear
+    const known = new Set(GROUPS.map((g) => g[0]));
+    rows.filter((o) => !known.has(o.status)).forEach((o) => html.push(rowHtml(o)));
+    box.innerHTML = html.join('');
+    [...box.querySelectorAll('.r')].forEach((el) => el.addEventListener('click', (e) => {
+      if (e.target.closest('.cbx')) return;   // a tick is not a selection of the object
+      select(el.dataset.key, el);
+    }));
+    [...box.querySelectorAll('.cbx input')].forEach((el) => el.addEventListener('change', () => {
+      const o = rows.find((x) => x.key === el.dataset.key);
+      if (o) toggleObject(o);
+    }));
+    [...box.querySelectorAll('.r')].forEach((el) => el.classList.toggle('on', el.dataset.key === state.selected));
+    syncPickAll();
+    paintFooter();
     sizeRows();
   }
+
+  // A tick on a row selects that object's additive statements, or clears them.
+  function toggleObject(o) {
+    const st = statementsFor(o);
+    if (!st.length) return;
+    const on = st.every((x) => syncState.selected.has(x.index));
+    st.forEach((x) => { if (on) syncState.selected.delete(x.index); else syncState.selected.add(x.index); });
+    renderSyncScript();
+    renderRows();
+    markSelectedStatement();
+  }
+
+  // the header tick: every object in the list, or none of them
+  function syncPickAll() {
+    const box = $('pickAll');
+    if (!box) return;
+    const rows = state.rows || [];
+    let ticked = 0, withWork = 0;
+    rows.forEach((o) => {
+      const st = statementsFor(o);
+      if (!st.length) return;
+      withWork++;
+      if (st.every((x) => syncState.selected.has(x.index))) ticked++;
+    });
+    box.checked = withWork > 0 && ticked === withWork;
+    box.indeterminate = ticked > 0 && ticked < withWork;
+    box.disabled = withWork === 0;
+  }
+
+  const pickAllBox = $('pickAll');
+  if (pickAllBox) pickAllBox.addEventListener('change', () => {
+    const want = pickAllBox.checked;
+    (state.rows || []).forEach((o) => {
+      const st = statementsFor(o);
+      if (!st.length) return;
+      st.forEach((x) => { if (want) syncState.selected.add(x.index); else syncState.selected.delete(x.index); });
+    });
+    renderSyncScript();
+    renderRows();
+    markSelectedStatement();
+  });
 
   const countsEl = $('counts');
   if (countsEl) [...countsEl.querySelectorAll('.cnt')].forEach((el) => el.addEventListener('click', () => {
@@ -1073,22 +1262,47 @@
   function renderDetail(d) {
     const srcDb = (sides.src && sides.src.db) || 'source';
     const tgtDb = (sides.tgt && sides.tgt.db) || 'target';
-    $('psrcDb').textContent = srcDb;
-    $('ptgtDb').textContent = tgtDb;
-    $('psrcObj').textContent = d.name;
-    $('ptgtObj').textContent = d.name;
+    const srcSrv = (sides.src && sides.src.server) || '';
+    const tgtSrv = (sides.tgt && sides.tgt.server) || '';
+    const setT = (id, v) => { const el = $(id); if (el) el.textContent = v; };
+    // each pane says which connection it is showing, and the bar above them names the object
+    setT('psrcConn', srcSrv ? srcSrv + ' / ' + srcDb : srcDb);
+    setT('ptgtConn', tgtSrv ? tgtSrv + ' / ' + tgtDb : tgtDb);
+    setT('psrcDb', srcDb);
+    setT('ptgtDb', tgtDb);
+    setT('objName', d.name || '');
+    setT('objKind', d.kind || '');
+    const changeRows = (d.groups || []).reduce((n, g) => n + g.rows.filter((r) => r.status !== 'same').length, 0);
+    setT('objMeta', d.code ? '' : (changeRows ? fmt(changeRows) + ' change' + (changeRows === 1 ? '' : 's') : ''));
+
     const src = $('paneSrc'), tgt = $('paneTgt');
     const note = (t) => '<div class="empty-note"><span class="t">' + t + '</span><span class="d">Nothing to show for this object.</span></div>';
     // a read that failed says so in the pane, with the message the reader got, never "No properties"
     const failure = (why) => '<div class="empty-note bad"><span class="t">This object could not be read</span>' +
       '<span class="d">' + esc(why) + '</span></div>';
     const sa = $('showAll');
-    if (sa) { sa.classList.toggle('hidden', !d.code); sa.textContent = state.showAll ? 'Changes only' : 'Show all lines'; }
+    if (sa) { sa.classList.toggle('hidden', !d.code); sa.textContent = state.showAll ? 'Changes only' : 'Show all'; }
+
+    // the strip of change marks down the right edge of a pane: where the differences sit
+    const paintMap = (id, rows2) => {
+      const el = $(id);
+      if (!el) return;
+      const n = rows2.length || 1;
+      const marks = [];
+      rows2.forEach((l, i) => {
+        if (l.gap || l.status === 'same') return;
+        const top = (i * 100 / n).toFixed(2);
+        const gone = (l.sourceText == null || l.targetText == null) ? ' class="del"' : '';
+        marks.push('<i style="top:' + top + '%"' + gone + '></i>');
+      });
+      el.innerHTML = marks.join('');
+    };
 
     if (d.status === 'failed') {
-      $('psrcMeta').textContent = ''; $('ptgtMeta').textContent = '';
+      setT('psrcMeta', ''); setT('ptgtMeta', '');
       src.innerHTML = d.errorSource ? failure(d.errorSource) : note('Not read from source');
       tgt.innerHTML = d.errorTarget ? failure(d.errorTarget) : note('Not read from target');
+      paintMap('mmapSrc', []); paintMap('mmapTgt', []);
       fitCode(src); fitCode(tgt);
       return;
     }
@@ -1096,12 +1310,12 @@
     if (d.code) {
       const changed = d.lines.filter((l) => l.status !== 'same' && !l.gap).length;
       const total = d.lines.filter((l) => !l.gap).length;
-      $('psrcMeta').textContent = changed + ' of ' + total + ' lines differ';
-      $('ptgtMeta').textContent = changed + ' of ' + total + ' lines differ';
+      setT('psrcMeta', changed + ' of ' + total + ' lines differ');
+      setT('ptgtMeta', changed + ' of ' + total + ' lines differ');
       const a = [], b = [];
       d.lines.forEach((l) => {
         if (l.gap) {
-          const h = '<div class="cl hunk"><span class="ln"></span><span class="tx">\u22ef ' + l.gapCount + ' unchanged lines</span></div>';
+          const h = '<div class="cl hunk"><span class="ln"></span><span class="tx">' + l.gapCount + ' lines \u2304</span></div>';
           a.push(h); b.push(h); return;
         }
         const sCls = l.status === 'same' ? '' : (l.sourceText == null ? 'dph' : 'dch');
@@ -1113,13 +1327,16 @@
       });
       src.innerHTML = a.join('') || note('Empty definition');
       tgt.innerHTML = b.join('') || note('Empty definition');
+      paintMap('mmapSrc', d.lines);
+      paintMap('mmapTgt', d.lines);
       fitCode(src); fitCode(tgt);
     } else {
-      const a = [], b = [];
+      const a = [], b = [], flat = [];
       (d.groups || []).forEach((g) => {
         const h = '<div class="cl hunk"><span class="ln"></span><span class="tx">' + esc(g.group.toUpperCase()) + '</span></div>';
         a.push(h); b.push(h);
         g.rows.forEach((row) => {
+          flat.push(row);
           const cls = row.status === 'same' ? '' : 'dch';
           const label2 = esc(row.name.split(':').pop()) + ': ';
           a.push('<div class="cl ' + (row.source ? cls : 'dph') + '"><span class="ln"></span><span class="tx">' + label2 +
@@ -1130,6 +1347,8 @@
       });
       src.innerHTML = a.join('') || note('No properties');
       tgt.innerHTML = b.join('') || note('No properties');
+      paintMap('mmapSrc', flat);
+      paintMap('mmapTgt', flat);
       fitCode(src); fitCode(tgt);
     }
   }
@@ -1183,6 +1402,8 @@
     syncState.selected = new Set(syncState.items.filter((s) => !s.destructive).map((s) => s.index));
     syncState.loaded = true;
     renderSyncList();
+    // the tick on every row comes from the plan, so the list is painted again once it is here
+    if (state.rows && state.rows.length) renderRows();
   }
 
   function renderSyncList() {
@@ -1255,11 +1476,17 @@
     const dest = chosen.filter((s) => s.destructive).length;
     const skipped = syncState.items.filter((x) => x.destructive).length;
     const t = sides.tgt;
+    const names = [];
+    chosen.forEach((st) => { const n = st.objectName || '(unnamed)'; if (names.indexOf(n) < 0) names.push(n); });
+    const preview = names.slice(0, 6).join(', ') + (names.length > 6 ? ' and ' + (names.length - 6) + ' more' : '');
     const bar = $('execBar');
     bar.classList.remove('hidden');
-    bar.innerHTML = '<b>Run ' + chosen.length + ' statement' + (chosen.length === 1 ? '' : 's') + ' on ' + esc(t.server || 'the target server') + ' / ' + esc(t.db || 'no database') + '?</b>' +
-      '<span class="note">' + (dest ? dest + ' destructive included in this run.' : skipped + ' destructive statements stay unchecked and are skipped.') + '</span>' +
-      '<span class="rt"><button type="button" class="primary" id="cfRun" style="height:28px;padding:0 12px">Run</button>' +
+    bar.innerHTML = '<b>Run ' + chosen.length + ' statement' + (chosen.length === 1 ? '' : 's') + ' on ' +
+      esc(t.server || 'the target server') + ' / ' + esc(t.db || 'no database') + '?</b>' +
+      '<span class="note">' + esc(preview) + '</span>' +
+      '<span class="note">' + (dest ? dest + ' destructive included in this run.' : skipped + ' destructive statements stay unchecked and are skipped.') +
+      ' A statement that fails does not stop the run; the report names it and why. Applied statements stay applied until you run the rollback script.</span>' +
+      '<span class="rt"><button type="button" class="primary" id="cfRun" style="height:28px;padding:0 12px">Run on target</button>' +
       '<button type="button" class="ghost" id="cfCancel">Cancel</button></span>';
     $('cfCancel').addEventListener('click', () => { bar.classList.add('hidden'); bar.innerHTML = ''; });
     $('cfRun').addEventListener('click', () => { bar.classList.add('hidden'); bar.innerHTML = ''; runPlan(); });
@@ -1272,7 +1499,7 @@
     if (!indices.length) return;
     $('syncExecute').disabled = true;
     $('syncResult').classList.remove('hide');
-    $('syncResult').innerHTML = '<div class="rh">Running ' + indices.length + ' statements in one transaction&hellip;</div>';
+    $('syncResult').innerHTML = '<div class="rh">Running ' + indices.length + ' statements on the target&hellip;</div>';
     try {
       const r = await fetch('api/sync/' + state.jobId + '/execute', {
         method: 'POST', headers: { 'Content-Type': 'application/json' },
@@ -1280,7 +1507,7 @@
       });
       const j = await r.json();
       renderSyncResult(j);
-      if (j.ok) {
+      if (j.ok || (j.applied || 0) > 0) {
         // a successful run is followed by a fresh compare, so the counts above are never stale
         let how = 'the same databases were compared again';
         if (!j.simulated && sides.src.db && sides.tgt.db) { runCompare(); how = 'a new compare of the two databases started'; }
@@ -1298,6 +1525,8 @@
     }
   }
 
+  // The report after a run: what applied, what did not, and the server's own reason for each one.
+  // A failing statement never stops the run, so the report is a list, not a single error.
   function renderSyncResult(j) {
     const el = $('syncResult');
     el.classList.remove('hide');
@@ -1305,20 +1534,41 @@
       el.innerHTML = '<div class="rh"><span class="bad">Not executed</span></div><div class="paths">' + esc(j.error || 'The server gave no reason.') + '</div>';
       return;
     }
-    const ok = !!j.ok;
-    const head = ok
-      ? '<div class="rh"><span class="good">Committed</span><span style="color:var(--muted);font-weight:400">' + (j.statements.length) + ' statements in ' + (j.elapsedMs || 0) + ' ms' + (j.simulated ? ' · sample run, nothing was executed' : '') + '</span></div>'
-      : '<div class="rh"><span class="bad">Rolled back</span><span style="color:var(--muted);font-weight:400">statement ' + ((j.failedIndex ?? 0) + 1) + ' failed after ' + (j.elapsedMs || 0) + ' ms</span></div>';
-    const err = (!ok && j.error)
-      ? '<div class="paths" style="color:var(--bad)">' + esc(j.error) + (j.lineNumber ? ' (line ' + j.lineNumber + ')' : '') + '</div>'
+    const all = j.statements;
+    const failed = all.filter((x) => !x.ok && !x.skipped);
+    const skipped = all.filter((x) => x.skipped);
+    const applied = all.filter((x) => x.ok);
+    const ok = failed.length === 0;
+    const head = '<div class="rh"><span class="' + (ok ? 'good' : 'bad') + '">' +
+      (ok ? 'Applied' : 'Applied with failures') + '</span>' +
+      '<span class="sub">' + applied.length + ' of ' + all.length + ' statement' +
+      (all.length === 1 ? '' : 's') + ' applied in ' + (j.elapsedMs || 0) + ' ms' +
+      (j.simulated ? ' \u00b7 sample run, nothing was executed' : '') + '</span>' +
+      '<button type="button" class="x" id="closeSync" title="Close the report">&#10005;</button></div>';
+    const why = failed.length
+      ? '<div class="rrows">' + failed.map((x) =>
+          '<div class="rrow fail"><span class="ko">&#10005;</span><span class="nm">' + esc(x.kind) + ' ' + esc(x.objectName) + '</span>' +
+          '<span class="why">' + esc(x.error || 'the server gave no reason') + '</span></div>').join('') + '</div>'
       : '';
-    const rows = (j.statements || []).map((s) =>
-      '<div class="rrow"><span class="' + (s.skipped ? 'sk' : s.ok ? 'ok' : 'ko') + '">' + (s.skipped ? '&ndash;' : s.ok ? '&#10003;' : '&#10005;') + '</span>' +
-      '<span>' + esc(s.kind) + ' ' + esc(s.objectName) + '</span><span class="ms">' + (s.elapsedMs || 0) + ' ms</span></div>').join('');
-    const rowsWrap = '<div class="rrows">' + rows + '</div>';
-    const paths = '<div class="paths">rollback script: ' + esc(j.rollbackFile || 'not written') +
-      (j.logFile ? '<br>execution log: ' + esc(j.logFile) : '') + '</div>';
-    el.innerHTML = head + err + rowsWrap + paths;
+    const notRun = skipped.length
+      ? '<div class="paths">' + skipped.length + ' statement' + (skipped.length === 1 ? '' : 's') +
+        ' did not run: the connection to the target was lost before ' + (skipped.length === 1 ? 'it' : 'they') + ' started.</div>'
+      : '';
+    const rows = applied.slice(0, 60).map((x) =>
+      '<div class="rrow"><span class="ok">&#10003;</span><span class="nm">' + esc(x.kind) + ' ' + esc(x.objectName) + '</span>' +
+      '<span class="ms">' + (x.elapsedMs || 0) + ' ms</span></div>').join('');
+    const paths = '<div class="paths">script: ' + esc(j.rollbackFile || 'not written') +
+      (j.logFile ? '<br>log: ' + esc(j.logFile) : '') + '</div>';
+    el.innerHTML = head + why + notRun + (rows ? '<div class="rrows">' + rows + '</div>' : '') + paths;
+    const close = $('closeSync');
+    if (close) close.addEventListener('click', () => { el.classList.add('hide'); el.innerHTML = ''; });
+    // the bottom bar says what happened, so "Nothing has been run" is never left standing after a run
+    const when = new Date().toLocaleTimeString([], { hour: '2-digit', minute: '2-digit', second: '2-digit' });
+    state.lastRun = 'Last run at ' + when + ': ' + applied.length + ' applied' +
+      (failed.length ? ', ' + failed.length + ' failed' : '') +
+      (skipped.length ? ', ' + skipped.length + ' not attempted' : '') +
+      (j.simulated ? ' (sample run, nothing was executed).' : '.');
+    paintFooter();
   }
 
   async function startDemo(kind) {
@@ -1415,10 +1665,11 @@
     if (state.jobId) loadObjects();
   });
 
-  $('filterKind').addEventListener('change', (e) => {
+  const kindSel = $('filterKind');
+  if (kindSel) kindSel.addEventListener('change', (e) => {
     state.kind = e.target.value || null;
     state.selected = null;
-    paintKinds();
+    renderCounts(state.summary ? state.summary.kinds : []);
     loadObjects();
   });
 

@@ -20,8 +20,10 @@ public sealed record SyncRunResult(
 public sealed record SyncFailure(string Cause, string Hint);
 
 /// <summary>
-/// Runs selected statements against the target connection only, in one transaction, with
-/// XACT_ABORT ON. The script is written to disk before anything runs; if that write fails nothing runs.
+/// Runs selected statements against the target connection only, one statement at a time, and keeps
+/// going when a statement fails so the report can name every one that did not apply. Each statement
+/// commits on its own, so the rollback script written next to the run is the way back. The script is
+/// written to disk before anything runs; if that write fails nothing runs.
 /// </summary>
 public static class SyncRunner
 {
@@ -103,7 +105,7 @@ public static class SyncRunner
                     "the statement text is in the log; this is a bug in the generator, not in the database");
             case 233: case 10054: case 64: case 0: case 10053:
                 return new SyncFailure("the connection to the target dropped mid-run",
-                    "SQL Server rolls an open transaction back when the session dies, so nothing should have been written; reconnect and compare again");
+                    "statements that already ran stay applied; the report lists the ones that did not. Reconnect and compare again to see what is left");
             case -2:
                 return new SyncFailure("the statement ran past the command timeout",
                     "raise ICSCMPARE_COMMAND_TIMEOUT and run again; nothing was written");
@@ -129,7 +131,7 @@ UNION
 SELECT LOWER(s.name + '.' + y.name) FROM sys.synonyms y JOIN sys.schemas s ON s.schema_id = y.schema_id;";
 
     /// <summary>
-    /// Runs before the rollback script is written and before any transaction: a CREATE aimed at an
+    /// Runs before the rollback script is written and before anything runs: a CREATE aimed at an
     /// object the target already has is refused with the objects named, instead of failing mid-run.
     /// </summary>
     public static async Task<IReadOnlyList<PreflightConflict>> PreflightAsync(
@@ -197,21 +199,16 @@ SELECT LOWER(s.name + '.' + y.name) FROM sys.synonyms y JOIN sys.schemas s ON s.
 
         var outcomes = new List<SyncStatementOutcome>();
         var total = Stopwatch.StartNew();
-        string? failure = null;
-        int? failureLine = null;
-        string? serverMessage = null;
-        string? cause = null;
-        string? hint = null;
-        var failedIndex = -1;
+        var failures = new List<(int Index, string Why)>();
+        var lostConnection = false;
 
         try
         {
             await using var conn = await SqlSession.OpenAsync(target.Build(), ct);
-            await using var tx = (SqlTransaction)await conn.BeginTransactionAsync(ct);
-
-            await using (var setup = new SqlCommand("SET XACT_ABORT ON;", conn, tx))
-                await setup.ExecuteNonQueryAsync(ct);
-
+            // Each statement runs on its own, and a statement that fails does not stop the run: it is
+            // recorded and the next one is tried. That is how the approved Windows build behaves, and
+            // nothing is hidden - the report names every statement that did not apply, with the
+            // server's own reason.
             foreach (var (index, st) in chosen)
             {
                 var sw = Stopwatch.StartNew();
@@ -220,7 +217,7 @@ SELECT LOWER(s.name + '.' + y.name) FROM sys.synonyms y JOIN sys.schemas s ON s.
                     // one statement per object, but a generated statement may carry its own GO batches
                     foreach (var batch in Batches(st.Text))
                     {
-                        await using var cmd = new SqlCommand(batch, conn, tx) { CommandTimeout = CommandTimeout };
+                        await using var cmd = new SqlCommand(batch, conn) { CommandTimeout = CommandTimeout };
                         await cmd.ExecuteNonQueryAsync(ct);
                     }
                     sw.Stop();
@@ -230,45 +227,36 @@ SELECT LOWER(s.name + '.' + y.name) FROM sys.synonyms y JOIN sys.schemas s ON s.
                 {
                     sw.Stop();
                     var why = Classify(ex);
-                    failedIndex = index;
-                    cause = why.Cause;
-                    hint = why.Hint;
-                    failure = ex.Message + " - " + why.Cause + ". " + why.Hint;
-                    failureLine = ex.LineNumber;
-                    serverMessage = ex.Message;
+                    failures.Add((index, ex.Message + " - " + why.Cause + ". " + why.Hint));
                     outcomes.Add(new SyncStatementOutcome(index, st.Kind, st.ObjectName, false, false, sw.ElapsedMilliseconds,
                         ex.Message + " (" + why.Cause + ")", ex.LineNumber));
-                    break;
                 }
-            }
-
-            if (failure == null)
-            {
-                await tx.CommitAsync(ct);
-            }
-            else
-            {
-                try { await tx.RollbackAsync(ct); } catch { /* the server already rolled the batch back */ }
-                foreach (var (index, st) in chosen.Where(c => c.Index > failedIndex))
-                    outcomes.Add(new SyncStatementOutcome(index, st.Kind, st.ObjectName, false, true, 0, null, null));
             }
         }
         catch (Exception ex)
         {
-            // a lost connection, a timeout, or the session being killed: still name the cause
+            // the connection itself is gone: the statements that never started are reported as such,
+            // named one by one, instead of the run pretending it finished
+            lostConnection = true;
             var why = ex is SqlException sql ? Classify(sql) : new SyncFailure(
                 ex is OperationCanceledException ? "the run was cancelled" : "the connection to the target failed",
-                "nothing was committed: the transaction is rolled back when the session ends; reconnect and compare again");
-            cause ??= why.Cause;
-            hint ??= why.Hint;
-            failure ??= ex.Message + " - " + why.Cause + ". " + why.Hint;
-            serverMessage ??= ex.Message;
+                "reconnect and compare again; the statements listed below did not run");
+            failures.Add((-1, ex.Message + " - " + why.Cause + ". " + why.Hint));
             foreach (var (index, st) in chosen.Where(c => outcomes.All(o => o.Index != c.Index)))
-                outcomes.Add(new SyncStatementOutcome(index, st.Kind, st.ObjectName, false, true, 0, null, null));
+                outcomes.Add(new SyncStatementOutcome(index, st.Kind, st.ObjectName, false, true, 0, why.Cause, null));
         }
 
         total.Stop();
-        var ok = failure == null;
+        var applied = outcomes.Count(o => o.Ok);
+        var failedCount = outcomes.Count(o => !o.Ok && !o.Skipped);
+        var skippedCount = outcomes.Count(o => o.Skipped);
+        var ok = failedCount == 0 && !lostConnection;
+        var failedIndex = failures.Count > 0 ? failures[0].Index : -1;
+        var failure = failures.Count == 0 ? null : string.Join("\n", failures.Take(8).Select(f => f.Why));
+        int? failureLine = null;
+        string? serverMessage = null;
+        string? cause = null;
+        string? hint = null;
 
         // 3. an execution log with the same script and the result, next to the rollback file
         string? logFile = null;
@@ -277,7 +265,7 @@ SELECT LOWER(s.name + '.' + y.name) FROM sys.synonyms y JOIN sys.schemas s ON s.
             logFile = Path.Combine(directory, $"sync-{stamp}-log.txt");
             var sb = new StringBuilder(script);
             sb.AppendLine();
-            sb.AppendLine($"-- result: {(ok ? "succeeded" : "failed and rolled back")} in {total.ElapsedMilliseconds} ms");
+            sb.AppendLine($"-- result: {applied} applied, {failedCount} failed, {skippedCount} not attempted, in {total.ElapsedMilliseconds} ms");
             foreach (var o in outcomes)
                 sb.AppendLine($"-- [{o.Index}] {o.Kind} {o.ObjectName}: {(o.Skipped ? "skipped" : o.Ok ? "ok" : "FAILED")} {o.ElapsedMs} ms{(o.Error != null ? " - " + o.Error : "")}");
             await File.WriteAllTextAsync(logFile, sb.ToString(), new UTF8Encoding(false), ct);

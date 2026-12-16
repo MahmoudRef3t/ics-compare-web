@@ -261,7 +261,8 @@ public sealed class CompareController : Controller
             source = new { label = job.SourceLabel, read = job.SourceRead, total = job.SourceTotal, failed = job.SourceFailed, current = job.CurrentSource, kinds = job.SourceKinds.Select(kv => new { kind = kv.Key.ToString(), read = kv.Value }) },
             target = new { label = job.TargetLabel, read = job.TargetRead, total = job.TargetTotal, failed = job.TargetFailed, current = job.CurrentTarget, kinds = job.TargetKinds.Select(kv => new { kind = kv.Key.ToString(), read = kv.Value }) },
             readMs = job.ReadMs,
-            compareMs = job.CompareMs
+            compareMs = job.CompareMs,
+            machine = Environment.MachineName
         });
     }
 
@@ -284,7 +285,8 @@ public sealed class CompareController : Controller
                 return new { kind = k.ToString(), total = job.Source!.CountOf(k) + 0, same = c.Same, different = c.Different, onlySource = c.OnlyInSource, onlyTarget = c.OnlyInTarget, failed = c.Failed, count = job.Source.CountOf(k) };
             }),
             readMs = job.ReadMs,
-            compareMs = job.CompareMs
+            compareMs = job.CompareMs,
+            machine = Environment.MachineName
         });
     }
 
@@ -381,7 +383,9 @@ public sealed class CompareController : Controller
                     group = g.Key,
                     rows = g.Select(f => new { name = f.Name, source = f.SourceText, target = f.TargetText, status = f.Status.ToString().ToLowerInvariant() })
                 });
-            payload = new { kind = d.Kind.ToString(), name = d.DisplayName, status = StatusWord(d.Status), summary = d.Summary, code = false, groups, error = d.ErrorSource ?? d.ErrorTarget, errorSource = d.ErrorSource, errorTarget = d.ErrorTarget };
+            // the count of columns is what the bar above the panes names for a table
+            var columns = d.Facets.Count(f => string.Equals(f.Group, "Columns", StringComparison.OrdinalIgnoreCase));
+            payload = new { kind = d.Kind.ToString(), name = d.DisplayName, status = StatusWord(d.Status), summary = d.Summary, code = false, columns, groups, error = d.ErrorSource ?? d.ErrorTarget, errorSource = d.ErrorSource, errorTarget = d.ErrorTarget };
         }
         return Json(payload);
     }
@@ -514,11 +518,10 @@ public sealed class CompareController : Controller
             var outs = new List<SyncStatementOutcome>();
             foreach (var c in chosen)
             {
-                if (failAt >= 0 && c.Index > failAt) { outs.Add(new SyncStatementOutcome(c.Index, c.Statement.Kind, c.Statement.ObjectName, false, true, 0, null, null)); continue; }
                 if (c.Index == failAt)
                 {
                     outs.Add(new SyncStatementOutcome(c.Index, c.Statement.Kind, c.Statement.ObjectName, false, false, 41,
-                        "Simulated failure for the sample run: the server refused this statement. Nothing was written.", 6));
+                        "Simulated failure for the sample run: the server refused this statement, and the run carried on with the next one.", 6));
                     continue;
                 }
                 outs.Add(new SyncStatementOutcome(c.Index, c.Statement.Kind, c.Statement.ObjectName, true, false, rnd.Next(6, 90), null, null));
@@ -542,6 +545,9 @@ public sealed class CompareController : Controller
             {
                 ok = failAt < 0,
                 simulated = true,
+                applied = outs.Count(o => o.Ok),
+                failed = outs.Count(o => !o.Ok && !o.Skipped),
+                skipped = outs.Count(o => o.Skipped),
                 rollbackFile = path,
                 logFile = logPath,
                 elapsedMs = outs.Sum(o => o.ElapsedMs),
@@ -587,6 +593,9 @@ public sealed class CompareController : Controller
         {
             ok = result.Ok,
             simulated = false,
+            applied = result.Statements.Count(o => o.Ok),
+            failed = result.Statements.Count(o => !o.Ok && !o.Skipped),
+            skipped = result.Statements.Count(o => o.Skipped),
             rollbackFile = result.RollbackFile,
             logFile = result.LogFile,
             elapsedMs = result.ElapsedMs,
