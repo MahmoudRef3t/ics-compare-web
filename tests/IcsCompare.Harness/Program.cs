@@ -291,9 +291,17 @@ var partialRun = await SyncRunner.ExecuteAsync(syncTargetRequest, probeChosen,
 Check(!partialRun.Ok, "a run with a failing statement is not reported as ok");
 Check(partialRun.FailedIndex == 1, "the failing statement is named (" + partialRun.FailedIndex + ")");
 var brokenOutcome = partialRun.Statements.FirstOrDefault(x => x.Index == 1);
-Check(brokenOutcome != null && !brokenOutcome.Ok && !brokenOutcome.Skipped &&
-      (brokenOutcome.Error ?? "").Contains("Invalid object name", StringComparison.OrdinalIgnoreCase),
-    "the failure carries the server's own message: " + (brokenOutcome?.Error ?? "none"));
+// The server's wording for a missing object differs between versions ("Invalid object name ..." on
+// one, "Cannot find the object ... because it does not exist or you do not have permissions" on
+// another), so the check pins what must always be true: the statement is reported as failed at its
+// own index, the message is the server's and not empty, and it names the object that was missing.
+Check(brokenOutcome != null, "the failing statement appears in the report at its own index");
+Check(brokenOutcome != null && !brokenOutcome.Ok && !brokenOutcome.Skipped,
+    "the statement is reported as failed - not skipped, not applied");
+var brokenError = (brokenOutcome?.Error ?? "").Trim();
+Check(brokenError.Length > 0, "the failure carries a message from the server, not an empty string");
+Check(brokenError.Contains("SYNC_ROLLBACK_MISSING", StringComparison.OrdinalIgnoreCase),
+    "the server's own message names the object that was missing: " + brokenError);
 Check(Scalar(masterCs, $"SELECT COUNT(*) FROM [{syncDb}].sys.tables WHERE name = '{probeTable}'") == 1,
     "the table created by the first statement is still there: a failing statement does not take back what already applied");
 Check(partialRun.Statements.Any(x => x.Index == 2 && x.Ok), "the statement after the failure still ran");
