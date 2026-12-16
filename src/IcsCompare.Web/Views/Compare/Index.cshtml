@@ -21,9 +21,9 @@
             </div>
             <div class="vline"></div>
             <div class="vs">
-                <button type="button" class="arrow" id="swapBtn" title="Swap source and target">
-                    <svg viewBox="0 0 24 24" width="16" height="16" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4.5 12h13" /><path d="M12 6.5l5.5 5.5L12 17.5" /></svg>
-                    <b id="ar-n">&mdash;</b>
+                <button type="button" class="vsbtn" id="cmpBtn" disabled>
+                    <span class="vsl" id="cmpLabel">Compare</span>
+                    <span class="vsn" id="ar-n">&mdash;</span>
                 </button>
             </div>
             <div class="vline"></div>
@@ -33,6 +33,15 @@
                     <span class="chip-in" id="chipInTarget"></span>
                 </button>
             </div>
+            <button type="button" class="swap" id="swapBtn" title="Swap source and target">
+                <svg viewBox="0 0 24 24" width="15" height="15" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M7 8h10l-3-3" /><path d="M17 16H7l3 3" /></svg>
+            </button>
+        </div>
+
+        <div class="statrow three">
+            <div class="stat"><span class="k">Objects compared</span><span class="v" id="sObj">&mdash;</span><span class="s" id="sObjSub"></span></div>
+            <div class="stat"><span class="k">Differences</span><span class="v" id="sDiff">&mdash;</span><span class="s" id="sDiffSub"></span><div class="strip" id="strip"></div></div>
+            <div class="stat"><span class="k">Statements to execute</span><span class="v" id="sStmt">&mdash;</span><span class="s" id="sStmtSub"></span></div>
         </div>
 
         <div class="up">
@@ -84,17 +93,10 @@
             </div>
         </div>
 
-        <div class="statrow three">
-            <div class="stat"><span class="k">Objects compared</span><span class="v" id="sObj">&mdash;</span><span class="s" id="sObjSub"></span></div>
-            <div class="stat"><span class="k">Differences</span><span class="v" id="sDiff">&mdash;</span><span class="s" id="sDiffSub"></span><div class="strip" id="strip"></div></div>
-            <div class="stat"><span class="k">Statements to execute</span><span class="v" id="sStmt">&mdash;</span><span class="s" id="sStmtSub"></span></div>
-        </div>
-
         <div class="foot">
             <div class="rt">
                 <button type="button" class="ghost" id="syncDownload">Download .sql</button>
-                <button type="button" class="link hidden" id="againBtn">Compare again</button>
-                <button type="button" class="primary" id="cmpBtn" disabled>Compare</button>
+                <button type="button" class="primary" id="runBtn" disabled>Run</button>
             </div>
             <pre id="syncScript" class="hidden"></pre>
         </div>

@@ -19,7 +19,6 @@ public static class ServerProbe
         const string sql = @"
 SELECT
     CONVERT(nvarchar(20), SERVERPROPERTY('ProductVersion')),
-    CONVERT(nvarchar(20), SERVERPROPERTY('ProductMajorVersion')),
     CONVERT(nvarchar(128), SERVERPROPERTY('Collation')),
     CONVERT(nvarchar(128), SERVERPROPERTY('Edition')),
     DB_NAME()";
@@ -27,9 +26,10 @@ SELECT
         await using var cmd = new SqlCommand(sql, conn);
         await using var r = await cmd.ExecuteReaderAsync(ct);
         if (!await r.ReadAsync(ct)) throw new InvalidOperationException("The server returned no properties.");
+        // ProductMajorVersion is a 2012+ property, so the major always comes from ProductVersion.
         var version = Text(r, 0);
-        var major = Int(Text(r, 1)) ?? Int(version.Split('.').FirstOrDefault()) ?? 0;
-        return new ServerInfo(version, Text(r, 4), Text(r, 2), Text(r, 3), major);
+        var major = Int(version.Split('.').FirstOrDefault()) ?? 0;
+        return new ServerInfo(version, Text(r, 3), Text(r, 1), Text(r, 2), major);
     }
 
     public static async Task<List<DatabaseEntry>> ListDatabasesAsync(string connectionString, CancellationToken ct = default)

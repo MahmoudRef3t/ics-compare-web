@@ -174,3 +174,52 @@ body{background:var(--g-field) fixed !important;background-color:#dbe3f1 !import
 .pick .creds .pwsave .t2{font-size:10.5px;font-weight:600;color:#5b6675}
 [data-theme="dark"] .pick .creds .pwsave input{background:rgba(255,255,255,.07);border-color:var(--g-line2)}
 [data-theme="dark"] .pick .creds .pwsave .t2{color:#9aa4b6}
+
+/* ---------- the connection card is one form, not loose halves ----------
+   row 1: server, the full width of the card
+   row 2: login and password, equal widths
+   row 3: the auth switch and Connect, one row across the card
+   Save password sits inside the password cell, under the field it saves. */
+.pick .creds{display:grid;grid-template-columns:1fr 1fr;gap:10px 12px;align-items:start}
+.pick .creds .fld{min-width:0}
+.pick .creds .fld:nth-child(1){grid-column:1 / -1}
+.pick .creds .fld.pw{grid-column:2}
+.pick .creds .fld.authf{grid-column:1;align-self:end}
+.pick .creds .btn{grid-column:2;justify-self:stretch;height:34px;font-size:12.5px}
+.pick .creds .authpick{display:grid;grid-template-columns:1fr 1fr;gap:6px}
+.pick .creds .authbtn{height:34px;font-size:11.5px}
+.pick .creds .pwsave{margin-top:6px}
+.pick .creds .pwsave input:disabled{cursor:not-allowed;opacity:.5}
+@media (max-width:1120px){
+  .pick .creds{gap:9px 10px}
+  .pick .creds .btn,.pick .creds .authbtn{height:32px}
+}
+
+/* ---------- the rail carries the one compare control ---------- */
+.cbar{gap:12px}
+.cbar .vs{flex:0 0 auto}
+.vsbtn{display:inline-flex;align-items:center;gap:9px;height:38px;padding:0 16px;border-radius:10px;
+  border:1px solid transparent;cursor:pointer;color:#fff;font:inherit;font-size:12.5px;font-weight:650;letter-spacing:-.005em;
+  background:linear-gradient(180deg,#4b7bf5,#2f56e0);
+  box-shadow:0 1px 2px rgba(37,70,190,.35),0 10px 22px -14px rgba(37,70,190,.7)}
+.vsbtn .vsn{display:inline-flex;align-items:center;justify-content:center;min-width:22px;height:20px;padding:0 6px;
+  border-radius:20px;background:rgba(255,255,255,.22);font-size:11px;font-variant-numeric:tabular-nums}
+.vsbtn:hover{filter:brightness(1.05)}
+.vsbtn:disabled{background:rgba(255,255,255,.55);border-color:var(--g-line2);color:#6b7688;box-shadow:none;cursor:default;filter:none}
+.vsbtn:disabled .vsn{background:rgba(20,30,50,.08);color:#6b7688}
+[data-theme="dark"] .vsbtn:disabled{background:rgba(255,255,255,.07);border-color:var(--g-line2);color:#8b95a6}
+[data-theme="dark"] .vsbtn:disabled .vsn{background:rgba(255,255,255,.08);color:#8b95a6}
+.swap{flex:0 0 auto;width:28px;height:28px;display:inline-flex;align-items:center;justify-content:center;
+  border-radius:8px;border:1px solid var(--g-line2);background:var(--g-card);color:#5b6675;cursor:pointer}
+.swap:hover{border-color:#9dc0f7;color:#2563eb}
+[data-theme="dark"] .swap{background:var(--g-card);border-color:var(--g-line2);color:#9aa4b6}
+
+/* ---------- one spacing scale for the bands ---------- */
+.app{gap:12px}
+.app .one{gap:12px}
+@media (max-width:1120px){ .app{gap:10px} .app .one{gap:10px} }
+.statrow .stat{padding:10px 14px 11px !important}
+
+/* one more object in the list: the panes give up the last few pixels */
+.low{flex:0 0 168px !important}
+@media (max-width:1120px){ .low{flex:0 0 162px !important} }

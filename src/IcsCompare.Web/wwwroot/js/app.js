@@ -42,6 +42,19 @@
       const r = await fetch('api/connection');
       if (!r.ok) return;
       const j = await r.json();
+      if (j.writable === false) {
+        for (const k of ['src', 'tgt']) {
+          const box = saveBox(k);
+          if (box) { box.disabled = true; box.checked = false; }
+        }
+        const note = $('credNote');
+        if (note) {
+          note.textContent = 'The password cannot be saved: the app is not allowed to write in ' +
+            (j.folder || 'its data folder') + '. You can still connect; the password just will not be kept.';
+          note.classList.remove('hide');
+        }
+        return;
+      }
       if (j.protection) $('credNote').textContent =
         'A saved password lives on the computer that runs this app, encrypted with ASP.NET Core Data Protection (' + j.protection +
         '), not in the browser. Only the password is kept: no server, login or database name. It is never sent back to this page.';
@@ -181,10 +194,17 @@
         const box = saveBox(k);
         if (box) box.checked = true;
       }
+      if (j.saveError) {
+        const box = saveBox(k);
+        if (box) box.checked = false;
+        const msg = $('msg' + cap(k));
+        if (msg) { msg.textContent = 'Password not saved: ' + j.saveError; msg.classList.add('bad'); }
+      }
       if (sides[k].storedPass && !sides[k].db) { /* keep the marker */ }
       $('msg' + cap(k)).textContent = '';
       if (!sides[k].db && sides[k].dbs.length) sides[k].db = sides[k].dbs[0].name;
       paintSide(k);
+      paintStatus();
       invalidatePlan('A connection was changed.');
     } catch (e) {
       showError(k, 'server', { message: 'The request to the app failed: ' + e, serverMessage: '' }, 'ClientError');
@@ -199,6 +219,19 @@
     return j.version ? 'SQL ' + j.version : '';
   }
 
+  // A database row says what the server actually reported. The compatibility level comes back as
+  // `compatibility`; an older payload called it `compat`. When neither is present the row says
+  // nothing about it instead of printing the word undefined.
+  function meta(d) {
+    if (d.system) return 'system';
+    const level = d.compatibility != null ? d.compatibility : d.compat;
+    const bits = [];
+    if (d.state) bits.push(String(d.state).toLowerCase());
+    if (level != null && level !== '') bits.push('compat ' + level);
+    if (d.recovery) bits.push(String(d.recovery).toLowerCase());
+    return bits.join(' \u00b7 ');
+  }
+
   function renderDbList(k, filter) {
     const s = sides[k];
     const list = $('list' + cap(k));
@@ -210,7 +243,7 @@
       '<div class="pr ' + (s.db === d.name ? 'on ' : '') + '" data-name="' + d.name.replace(/"/g, '&quot;') + '">' +
       '<svg class="ck" viewBox="0 0 12 12" width="13" height="13" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M2 6.4l2.6 2.6L10 3.4"/></svg>' +
       '<span class="nm">' + d.name + '</span>' +
-      '<span class="ct">' + (d.system ? 'system' : d.state.toLowerCase() + ' \u00b7 compat ' + d.compat) + '</span></div>').join('');
+      '<span class="ct">' + meta(d) + '</span></div>').join('');
     [...list.querySelectorAll('.pr')].forEach((row) => row.addEventListener('click', () => {
       if (!row.dataset.name) return;
       s.db = row.dataset.name;
@@ -387,6 +420,7 @@
     }
     renderDbList(k, ($('dbFilter' + c) ? $('dbFilter' + c).value : '') || '');
     sizeRows();
+    paintStatus();
     paintDockTarget();
     paintFooter();
     paintPrimary();
@@ -476,21 +510,23 @@
     }
   }
 
+  // One compare control, on the rail between the two sides: it runs the comparison, it carries the
+  // difference count, and it is the only way to compare again. The footer keeps Run.
   function paintPrimary() {
-    const btn = $('cmpBtn');
-    if (!btn) return;
     const ready = sides.src.connected && sides.tgt.connected && sides.src.db && sides.tgt.db;
-    if (syncState.items.length) {
-      btn.textContent = 'Run ' + syncState.selected.size + ' statement' + (syncState.selected.size === 1 ? '' : 's');
-      btn.disabled = syncState.selected.size === 0;
-      btn.dataset.act = 'exec';
-    } else {
-      btn.textContent = 'Compare';
-      btn.disabled = !ready;
-      btn.dataset.act = 'compare';
+    const cmp = $('cmpBtn');
+    if (cmp) {
+      const label = cmp.querySelector('.vsl') || cmp;
+      label.textContent = state.summary ? 'Compare again' : 'Compare';
+      cmp.disabled = !ready || state.comparing === true;
+      cmp.dataset.act = 'compare';
     }
-    const again = $('againBtn');
-    if (again) again.classList.toggle('hidden', !state.summary);
+    const run = $('runBtn');
+    if (run) {
+      const n = syncState.selected.size;
+      run.textContent = n ? 'Run ' + n + ' statement' + (n === 1 ? '' : 's') : 'Run';
+      run.disabled = !state.summary || n === 0;
+    }
   }
 
   function swapSides() {
@@ -542,13 +578,11 @@
   }
 
   // compare ---------------------------------------------------------------------------------
-  $('cmpBtn').addEventListener('click', () => {
-    if ($('cmpBtn').dataset.act === 'exec') { askRun(); return; }
-    runCompare();
-  });
-  $('againBtn').addEventListener('click', () => runCompare());
+  $('cmpBtn').addEventListener('click', () => runCompare());
+  $('runBtn').addEventListener('click', () => askRun());
 
   async function runCompare() {
+    state.comparing = true;
     $('cmpBtn').disabled = true;
     clearErrors('src'); clearErrors('tgt');
     $('rows').innerHTML = '<div class="empty"><b>Reading both databases</b><span>The counts come from the catalogs first, then the code in batches.</span></div>';
@@ -559,6 +593,7 @@
       });
       const j = await r.json();
       if (!j.ok) {
+        state.comparing = false;
         $('rows').innerHTML = '<div class="empty"><b>Could not start</b><span>' + (j.error && j.error.message ? j.error.message : j.error || '') + '</span></div>';
         paintPrimary();
         return;
@@ -569,6 +604,7 @@
       soft('stateSource').textContent = 'reading'; soft('stateTarget').textContent = 'reading';
       poll();
     } catch (e) {
+      state.comparing = false;
       $('rows').innerHTML = '<div class="empty"><b>Could not start</b><span>' + e + '</span></div>';
       paintPrimary();
     }
@@ -600,6 +636,7 @@
   }
 
   function showRunError(msg) {
+    state.comparing = false;
     const bar = document.createElement('div');
     bar.className = 'errorbar';
     bar.textContent = msg;
@@ -612,6 +649,7 @@
     const r = await fetch('api/summary/' + state.jobId);
     const s = await r.json();
     state.summary = s;
+    state.comparing = false;
 
     soft('progSource').classList.add('hide');
     soft('progTarget').classList.add('hide');
@@ -1050,12 +1088,18 @@
     loadObjects();
   });
 
+  // One source of truth: the same `connected` flag the chip paints, so the bar can never disagree
+  // with the chip at the top of the page.
   function paintStatus() {
-    const ok = (s) => s.server && s.db;
-    $('statusSource').innerHTML = '<i class="dot ' + (ok(sides.src) ? '' : 'idle') + '"></i>' +
-      (ok(sides.src) ? 'Source: ' + esc(sides.src.server) + ' / ' + esc(sides.src.db) : 'Source not connected');
-    $('statusTarget').innerHTML = '<i class="dot ' + (ok(sides.tgt) ? '' : 'idle') + '"></i>' +
-      (ok(sides.tgt) ? 'Target: ' + esc(sides.tgt.server) + ' / ' + esc(sides.tgt.db) : 'Target not connected');
+    for (const k of ['src', 'tgt']) {
+      const s = sides[k];
+      const el = $(k === 'src' ? 'statusSource' : 'statusTarget');
+      if (!el) continue;
+      const text = !s.connected
+        ? s.name + ' not connected'
+        : s.name + ': ' + s.server + (s.db ? ' / ' + s.db : ' / no database chosen');
+      el.innerHTML = '<i class="dot ' + (s.connected ? '' : 'idle') + '"></i>' + esc(text);
+    }
     paintDockTarget();
   }
 

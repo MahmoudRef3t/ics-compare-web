@@ -462,7 +462,10 @@ public static class ScriptGenerator
             Group = d.Status == DiffStatus.OnlyInSource ? "Create" : "Alter",
             ObjectName = d.DisplayName, Kind = "SYNONYM",
             Schema = d.Schema, Name = d.Name,
-            Text = $"DROP SYNONYM IF EXISTS {name};\nGO\nCREATE SYNONYM {name} FOR {target};\nGO"
+            // DROP ... IF EXISTS is 2016 syntax: on 2008 the existence test has to be spelled out.
+            Text = "IF EXISTS (SELECT 1 FROM sys.synonyms WHERE name = N'" + d.Name.Replace("'", "''") +
+                   "' AND schema_id = SCHEMA_ID(N'" + d.Schema.Replace("'", "''") + "')) DROP SYNONYM " + name + ";\nGO\n" +
+                   "CREATE SYNONYM " + name + " FOR " + target + ";\nGO"
         }, options);
     }
 

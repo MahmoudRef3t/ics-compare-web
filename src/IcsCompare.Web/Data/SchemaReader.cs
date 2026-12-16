@@ -131,7 +131,9 @@ WHERE o.is_ms_shipped = 0
         try
         {
             await ReadTablesAsync(conn, snapshot, objects, progress, side, ct);
-            await ReadSequencesAsync(conn, snapshot, objects, ct);
+            // sys.sequences does not exist before SQL Server 2012, and a 2008 server can hold no
+            // sequence at all, so the read is skipped there instead of throwing.
+            if (snapshot.MajorVersion >= 11) await ReadSequencesAsync(conn, snapshot, objects, ct);
             await ReadSynonymsAsync(conn, snapshot, objects, ct);
             await ReadPermissionsAsync(conn, snapshot, ct);
             await ReadDependenciesAsync(conn, snapshot, ct);
@@ -383,6 +385,10 @@ WHERE cc.parent_object_id IN ({inList})";
     private static async Task ReadSequencesAsync(SqlConnection conn, DatabaseSnapshot snapshot,
         List<(int Id, string Schema, string Name, ObjectKind Kind)> objects, CancellationToken ct)
     {
+        // sys.sequences does not exist before SQL Server 2012: on a 2008 server this read is skipped
+        // rather than thrown, and a 2008 server cannot hold a sequence for it to find anyway.
+        var majorVersion = snapshot.MajorVersion;
+        if (majorVersion < 11) return;
         foreach (var seq in objects.Where(o => o.Kind == ObjectKind.Sequence))
         {
             var obj = snapshot.Objects[SchemaObject.SchemaKey(seq.Kind, seq.Schema, seq.Name)];
@@ -466,19 +472,15 @@ WHERE p.class IN (1, 3)
             yield return all.GetRange(i, Math.Min(size, all.Count - i));
     }
 
-    /// ProductMajorVersion is NULL on some servers, so fall back to ProductVersion and finally to 16.
+    /// SERVERPROPERTY('ProductMajorVersion') only exists from SQL Server 2012, so the version is read
+    /// from ProductVersion, which every server since 2005 answers, and the major is the first part.
     private static async Task<int> MajorVersionAsync(SqlConnection conn, CancellationToken ct)
     {
-        await using var cmd = new SqlCommand(@"
-SELECT CONVERT(nvarchar(20), SERVERPROPERTY('ProductMajorVersion')),
-       CONVERT(nvarchar(40), SERVERPROPERTY('ProductVersion'))", conn);
+        await using var cmd = new SqlCommand(@"SELECT CONVERT(nvarchar(40), SERVERPROPERTY('ProductVersion'))", conn);
         await using var r = await cmd.ExecuteReaderAsync(ct);
-        if (!await r.ReadAsync(ct)) return 16;
-        var major = r.IsDBNull(0) ? "" : Convert.ToString(r.GetValue(0)) ?? "";
-        var version = r.IsDBNull(1) ? "" : Convert.ToString(r.GetValue(1)) ?? "";
-        if (int.TryParse(major, out var m)) return m;
-        if (int.TryParse(version.Split('.').FirstOrDefault(), out var m2)) return m2;
-        return 16;
+        if (!await r.ReadAsync(ct)) return 0;
+        var version = r.IsDBNull(0) ? "" : Convert.ToString(r.GetValue(0)) ?? "";
+        return int.TryParse(version.Split('.').FirstOrDefault(), out var major) ? major : 0;
     }
 
     private static string Trim(string s) => s.Length > 400 ? s[..400] : s;

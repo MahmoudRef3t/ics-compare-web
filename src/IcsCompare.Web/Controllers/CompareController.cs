@@ -25,7 +25,14 @@ public sealed class CompareController : Controller
     public IActionResult Connection()
     {
         var state = _credentials.Read();
-        return Json(new { hasSource = state.HasSource, hasTarget = state.HasTarget, protection = state.Protection });
+        return Json(new
+        {
+            hasSource = state.HasSource,
+            hasTarget = state.HasTarget,
+            protection = state.Protection,
+            writable = state.Writable,
+            folder = state.Folder
+        });
     }
 
     [HttpPost("api/connection/forget")]
@@ -43,15 +50,19 @@ public sealed class CompareController : Controller
             var resolved = Resolve(request);
             var problem = resolved.FirstProblem(true);
             if (problem != null) return Json(new { ok = false, error = new { field = problem.Field, message = problem.Message } });
+            // The password is written the moment Connect is pressed, not after a successful probe:
+            // what he ticked has to be true whatever the server answers, and a save that fails has
+            // to be visible on this screen rather than silently dropped.
+            var save = request.Remember ? SaveRemembered(request, resolved) : new SaveResult(true, null);
             var list = await ServerProbe.ListDatabasesAsync(resolved.Build());
             var info = await ServerProbe.ProbeAsync(resolved.Build());
-            if (request.Remember) SaveRemembered(request, resolved);
             return Json(new
             {
                 ok = true,
                 databases = list,
                 protection = _credentials.Protection,
-                savedPassword = request.Remember && !request.UseWindowsAuth && resolved.Password.Length > 0,
+                savedPassword = save.Ok && request.Remember && !request.UseWindowsAuth && resolved.Password.Length > 0,
+                saveError = save.Error,
                 version = info.Version,
                 major = info.MajorVersion,
                 edition = info.Edition
@@ -79,12 +90,12 @@ public sealed class CompareController : Controller
     }
 
     /// <summary>Only the password is remembered. Nothing about the connection is written down.</summary>
-    private void SaveRemembered(ConnectionRequest request, ConnectionRequest resolved)
+    private SaveResult SaveRemembered(ConnectionRequest request, ConnectionRequest resolved)
     {
-        if (!request.Remember) return;
-        if (request.UseWindowsAuth) return;
-        if (string.IsNullOrEmpty(resolved.Password) || resolved.Password == StoredMarker) return;
-        _credentials.Save(request.Side, resolved.Password);
+        if (!request.Remember) return new SaveResult(true, null);
+        if (request.UseWindowsAuth) return new SaveResult(true, null);
+        if (string.IsNullOrEmpty(resolved.Password) || resolved.Password == StoredMarker) return new SaveResult(true, null);
+        return _credentials.Save(request.Side, resolved.Password);
     }
 
     public const string StoredMarker = "__stored__";

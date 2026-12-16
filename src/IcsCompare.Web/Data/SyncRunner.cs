@@ -124,7 +124,7 @@ SELECT LOWER(s.name + '.' + o.name)
 UNION
 SELECT LOWER(s.name + '.' + t.name) FROM sys.tables t JOIN sys.schemas s ON s.schema_id = t.schema_id
 UNION
-SELECT LOWER(s.name + '.' + q.name) FROM sys.sequences q JOIN sys.schemas s ON s.schema_id = q.schema_id
+SELECT LOWER(s.name + '.' + o.name) FROM sys.objects o JOIN sys.schemas s ON s.schema_id = o.schema_id WHERE o.type = 'SO'
 UNION
 SELECT LOWER(s.name + '.' + y.name) FROM sys.synonyms y JOIN sys.schemas s ON s.schema_id = y.schema_id;";
 
