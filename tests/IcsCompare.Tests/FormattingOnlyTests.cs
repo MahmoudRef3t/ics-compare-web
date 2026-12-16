@@ -130,4 +130,66 @@ public class FormattingOnlyTests
         var d = Assert.Single(SchemaComparer.Compare(sa, sb).Objects);
         Assert.Equal(DiffStatus.Different, d.Status);
     }
+
+    // ---- the ladder, on the three rungs, in the order the spec gives -------------------------
+
+    [Fact]
+    public void LadderFirstRungRawIdenticalIsSame()
+    {
+        var d = CompareOne(Tidy, Tidy);
+        Assert.Equal(DiffStatus.Same, d.Status);
+        Assert.Empty(d.Facets);
+    }
+
+    [Fact]
+    public void LadderSecondRungRawDiffersNormalisedIdenticalIsFormattingOnly()
+    {
+        var d = CompareOne(Tidy, Ragged);
+        Assert.Equal(DiffStatus.FormattingOnly, d.Status);
+    }
+
+    [Fact]
+    public void LadderThirdRungRealChangeInsideALiteralIsDifferent()
+    {
+        var d = CompareOne(
+            "CREATE PROCEDURE dbo.P AS\nBEGIN\n    SELECT 'ISSUE' AS K;\nEND",
+            "CREATE PROCEDURE dbo.P AS\nBEGIN\n    SELECT 'issue' AS K;\nEND");
+        Assert.Equal(DiffStatus.Different, d.Status);
+    }
+
+    [Fact]
+    public void LadderThirdRungRealChangeInsideAQuotedIdentifierIsDifferent()
+    {
+        var d = CompareOne(
+            "CREATE PROCEDURE dbo.P AS\nBEGIN\n    SELECT [ISSUE NO] FROM dbo.T;\nEND",
+            "CREATE PROCEDURE dbo.P AS\nBEGIN\n    SELECT [ISSUE_NO] FROM dbo.T;\nEND");
+        Assert.Equal(DiffStatus.Different, d.Status);
+    }
+
+    [Fact]
+    public void LadderIsDecidedOnTheTextNotOnAHash()
+    {
+        // the same pair twice: whatever the hashes hold, the answer comes from the two texts
+        var a = CompareOne(Tidy, Ragged);
+        var b = CompareOne(Tidy, Ragged);
+        Assert.Equal(a.Status, b.Status);
+        Assert.Equal(DiffStatus.FormattingOnly, a.Status);
+    }
+
+    [Fact]
+    public void CleanAfterTheScriptHoldsWithAFormattingOnlyPairLeft()
+    {
+        // the harness contract: after the script the target is clean even when a formatting-only
+        // pair remains, because it is not a difference
+        var r = SchemaComparer.Compare(
+            Snap((ObjectKind.Procedure, "dbo", "SP_X", Tidy),
+                 (ObjectKind.Procedure, "dbo", "SP_Y", "CREATE PROCEDURE dbo.SP_Y\nAS\nBEGIN\n    SELECT 1;\nEND")),
+            Snap((ObjectKind.Procedure, "dbo", "SP_X", Ragged),
+                 (ObjectKind.Procedure, "dbo", "SP_Y", "CREATE PROCEDURE dbo.SP_Y\nAS\nBEGIN\n    SELECT 1;\nEND")));
+        var dirty = r.Objects.Where(o => o.Status is DiffStatus.Different or DiffStatus.OnlyInSource
+            or DiffStatus.OnlyInTarget or DiffStatus.Failed).ToList();
+        Assert.Empty(dirty);
+        Assert.Single(r.Objects.Where(o => o.Status == DiffStatus.FormattingOnly));
+        Assert.Empty(ScriptGenerator.Generate(r, new ScriptOptions { IncludeDestructive = true }).Statements);
+    }
 }

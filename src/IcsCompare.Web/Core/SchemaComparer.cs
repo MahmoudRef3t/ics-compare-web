@@ -90,7 +90,14 @@ public static class SchemaComparer
 
         if (s.Definition != null || t.Definition != null)
         {
-            if (!string.Equals(s.Hash, t.Hash, StringComparison.Ordinal))
+            // The ladder, in this order and only this order:
+            //   1. the raw text is identical            -> Same
+            //   2. the raw text differs, the normalised text is identical -> FormattingOnly
+            //   3. otherwise                            -> Different
+            // It is decided on the two texts themselves. No hash takes part in the decision.
+            var sameRaw = string.Equals(s.Definition, t.Definition, StringComparison.Ordinal);
+            var sameFlat = !sameRaw && string.Equals(s.Flat, t.Flat, StringComparison.Ordinal);
+            if (!sameRaw && !sameFlat)
             {
                 different = true;
                 var rows = TextDiff.Compute(s.Normalized, t.Normalized);
@@ -105,7 +112,7 @@ public static class SchemaComparer
                 });
                 diff.Notes["changedLines"] = changed.ToString();
             }
-            else if (!string.Equals(s.HashExact, t.HashExact, StringComparison.Ordinal))
+            else if (sameFlat)
             {
                 // the same code, laid out differently: whitespace, indentation, blank lines. It is not
                 // a difference, so it counts in no number, brings no statement and is never called one;

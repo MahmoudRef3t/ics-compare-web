@@ -91,10 +91,15 @@ Check(source.CountOf(ObjectKind.Table) == catalogTables,
 
 var result = SchemaComparer.Compare(source, target);
 
+// A formatting-only pair is not a difference: the same code in a different layout. The target is
+// clean when nothing that really differs is left, so every "is it clean" question goes through this.
+static bool Dirty(ObjectDiff d) => d.Status is DiffStatus.Different or DiffStatus.OnlyInSource
+    or DiffStatus.OnlyInTarget or DiffStatus.Failed;
+
 var expected = new (ObjectKind Kind, string Schema, string Name, DiffStatus Status)[]
 {
     (ObjectKind.Procedure, "dbo", "SP_ISSUE_SAVE", DiffStatus.Different),
-    (ObjectKind.Procedure, "dbo", "SP_WS_ONLY", DiffStatus.Same),
+    (ObjectKind.Procedure, "dbo", "SP_WS_ONLY", DiffStatus.FormattingOnly),
     (ObjectKind.Procedure, "dbo", "SP_CASE_LITERAL", DiffStatus.Different),
     (ObjectKind.Procedure, "dbo", "SP_ONLY_SOURCE", DiffStatus.OnlyInSource),
     (ObjectKind.Procedure, "dbo", "SP_ONLY_TARGET", DiffStatus.OnlyInTarget),
@@ -151,6 +156,18 @@ ExpectFacet(issue, "check:CK_ST_ISSUE_AMT", FacetStatus.Changed);
 var arabic = result.Objects.First(o => o.Name == "إجراء_عربي");
 Check(arabic.Status == DiffStatus.Different, "Arabic-named procedure is compared and reported as different");
 
+// formatting only: no statement, no count, and it does not make the target dirty
+var wsOnly = result.Objects.First(o => o.Name == "SP_WS_ONLY");
+Check(wsOnly.Status == DiffStatus.FormattingOnly, "SP_WS_ONLY is formatting only, not a difference");
+Check(ChangeCount.Of(wsOnly) == 0, "a formatting-only object carries no changes");
+var wsStatement = ScriptGenerator.Generate(result, new ScriptOptions { IncludeDestructive = true })
+    .Statements.Count(x => string.Equals(x.ObjectName, "dbo.SP_WS_ONLY", StringComparison.OrdinalIgnoreCase));
+Check(wsStatement == 0, "a formatting-only object generates no statement");
+Check(result.Counts.FormattingOnly == 1, "the formatting-only count is carried separately: " + result.Counts.FormattingOnly);
+var changedObjects = ChangeCount.Totals(result.Objects).Objects;
+Check(changedObjects == result.Counts.Different + result.Counts.OnlyInSource + result.Counts.OnlyInTarget + result.Counts.Failed,
+    $"the changed total excludes formatting only ({changedObjects} vs {result.Counts.Total} read)");
+
 var options = new ScriptOptions { IncludeDestructive = false };
 var pass1 = ScriptGenerator.Generate(result, options);
 Console.WriteLine($"pass 1: {pass1.Count} statements, {pass1.DestructiveExcluded.Count} destructive excluded");
@@ -158,7 +175,7 @@ var applied1 = Apply(tgtCs, pass1, failures);
 
 var after1 = await ReadTarget();
 var result2 = SchemaComparer.Compare(source, after1);
-var remaining = result2.Objects.Where(o => o.Status != DiffStatus.Same).ToList();
+var remaining = result2.Objects.Where(Dirty).ToList();
 Check(remaining.All(o => o.Name is "SP_ONLY_TARGET" or "V_EMP_LIST" or "ST_ISSUE"),
     "after pass 1 the only differences left are the destructive ones: " + string.Join("; ", remaining.Select(Describe)));
 
@@ -179,7 +196,7 @@ var applied2 = Apply(tgtCs, pass2, failures);
 
 var after2 = await ReadTarget();
 var result3 = SchemaComparer.Compare(source, after2);
-var finalDiffs = result3.Objects.Where(o => o.Status != DiffStatus.Same).ToList();
+var finalDiffs = result3.Objects.Where(Dirty).ToList();
 Check(finalDiffs.Count == 0,
     finalDiffs.Count == 0
         ? "after the script the second compare is clean"
@@ -259,7 +276,7 @@ Check(syncRun.Statements.Count(x => x.Ok) == syncOrdered.Count, "every selected 
 var afterSync = await new SchemaReader(new ReadOptions { BatchSize = 100, MaxParallel = 4 })
     .ReadAsync(syncCs, "target", null, CancellationToken.None);
 var afterSyncDiffs = SchemaComparer.Compare(source, afterSync).Objects
-    .Where(o => o.Status != DiffStatus.Same).ToList();
+    .Where(Dirty).ToList();
 Check(afterSyncDiffs.Count == 0, afterSyncDiffs.Count == 0
     ? "after the executor ran, the target matches the source"
     : "after the executor ran, differences remain: " + string.Join("; ", afterSyncDiffs.Take(8).Select(Describe)));

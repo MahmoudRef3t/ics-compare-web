@@ -26,6 +26,9 @@ public sealed class SchemaObject
     /// The same text with its layout kept (line endings normalised, trailing blanks trimmed).
     /// This is what the panes show, and it is what tells a formatting-only difference from none.
     public string? Exact { get; set; }
+    /// The normalised text with every run of whitespace outside literals collapsed, newlines
+    /// included. The comparison decides on this string itself, not on a hash of it.
+    public string? Flat { get; set; }
     public string Hash { get; set; } = "";
     /// Hash of the exact text: equal when the object is the same down to its layout.
     public string HashExact { get; set; } = "";
@@ -53,8 +56,9 @@ public sealed class SchemaObject
         Definition = raw;
         Exact = TextNormalizer.Normalize(raw, false);
         HashExact = TextNormalizer.Hash(Exact);
+        Flat = TextNormalizer.Flatten(raw);
         Normalized = TextNormalizer.Normalize(raw, ignoreFormatting);
-        Hash = TextNormalizer.Hash(ignoreFormatting ? TextNormalizer.Flatten(raw) : Normalized);
+        Hash = TextNormalizer.Hash(ignoreFormatting ? Flat : Normalized);
         Facets["definition"] = Normalized;
         FacetGroups["definition"] = "Definition";
     }

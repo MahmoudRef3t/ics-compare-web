@@ -538,12 +538,12 @@
     const padY = (parseFloat(cs2.paddingTop) || 0) + (parseFloat(cs2.paddingBottom) || 0);
     // the height is fixed to whole rows; the width stays the pane's, so a long line scrolls
     // inside the code box instead of running past the pane edge
-    const n = Math.max(3, Math.floor((avail - padY - 10) / 19));
+    const n = Math.max(3, Math.floor((avail - padY - 18) / 19));
     el.style.flex = '0 1 auto';
     el.style.minWidth = '0';
     // the 7px left for the horizontal scrollbar keeps the last row whole: the bar sits under it
     // instead of slicing through its text
-    el.style.height = (n * 19 + padY + 10) + 'px';
+    el.style.height = (n * 19 + padY + 18) + 'px';
   }
   function sizeRows() {
     fitRows($('rows'), '.r', 24);
