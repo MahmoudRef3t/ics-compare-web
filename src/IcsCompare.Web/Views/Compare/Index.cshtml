@@ -214,12 +214,14 @@
                 <div class="dock" id="syncView">
                     <div class="dock-h">
                         <span class="dock-t">Sync script</span>
-                        <span class="dock-target mono" id="dockTarget"></span>
                         <span class="grow"></span>
-                        <span class="sync-counts" id="syncCounts">0 statements</span>
                         <button class="btn small" id="syncCopy">Copy</button>
-                        <button class="btn small" id="syncDownload">Download .sql</button>
+                        <button class="btn small" id="syncDownload">Download</button>
                         <button class="btn primary small" id="syncExecute" disabled>Execute&hellip;</button>
+                    </div>
+                    <div class="dock-sub">
+                        <span class="sync-counts" id="syncCounts">0 statements</span>
+                        <span class="dock-target mono" id="dockTarget"></span>
                     </div>
                     <div class="sync-result hide" id="syncResult"></div>
                     <div class="dock-body">

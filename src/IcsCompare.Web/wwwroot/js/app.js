@@ -532,12 +532,13 @@
 
   function renderSyncList() {
     const items = syncState.items;
-    $('syncList').innerHTML = items.length ? items.map((s) =>
+    const caption = '<div class="list-cap">Statements in this run</div>';
+    $('syncList').innerHTML = caption + (items.length ? items.map((s) =>
       '<label class="srow ' + (syncState.selected.has(s.index) ? 'on ' : '') + (s.destructive ? 'dest' : '') + '">' +
       '<input type="checkbox" data-i="' + s.index + '"' + (syncState.selected.has(s.index) ? ' checked' : '') + '>' +
       '<span class="lbl"><span class="nm">' + esc(s.objectName) + '</span><span class="kd">' + esc(s.kind) + ' &middot; ' + esc(s.group) + '</span></span>' +
       '<span class="flag ' + (s.destructive ? '' : 'add') + '">' + (s.destructive ? 'destructive' : 'additive') + '</span></label>').join('')
-      : '<div class="empty" style="border:0;background:transparent"><b>Nothing to sync</b><span>The two databases already match.</span></div>';
+      : '<div class="empty" style="border:0;background:transparent"><b>Nothing to sync</b><span>The two databases already match.</span></div>');
     [...$('syncList').querySelectorAll('input')].forEach((el) => el.addEventListener('change', () => {
       const i = +el.dataset.i;
       if (el.checked) syncState.selected.add(i); else syncState.selected.delete(i);
@@ -549,8 +550,8 @@
   function renderSyncScript() {
     const chosen = syncState.items.filter((s) => syncState.selected.has(s.index));
     const dest = chosen.filter((s) => s.destructive).length;
-    $('syncCounts').innerHTML = '<b>' + chosen.length + '</b> of <b>' + syncState.items.length +
-      '</b> statements selected &middot; ' + dest + ' destructive';
+    $('syncCounts').innerHTML = '<b>' + chosen.length + '</b>/<b>' + syncState.items.length +
+      '</b> selected &middot; ' + dest + ' destructive';
     $('syncExecute').disabled = chosen.length === 0;
     $('syncScript').textContent = chosen.length
       ? '-- Schema Compare sync script\n-- target only\n\n' + chosen.map((s) =>
