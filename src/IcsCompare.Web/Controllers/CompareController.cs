@@ -205,9 +205,13 @@ public sealed class CompareController : Controller
         var job = _jobs.Get(id);
         if (job?.Result == null) return NotFound();
         var r = job.Result;
+        // objects first, then the changes inside them. The headline counts objects; this is the only
+        // number that counts changes, and it is labelled as changes wherever it is shown.
+        var (changedObjects, changes) = ChangeCount.Totals(r.Objects);
         return Json(new
         {
             counts = new { same = r.Counts.Same, different = r.Counts.Different, onlySource = r.Counts.OnlyInSource, onlyTarget = r.Counts.OnlyInTarget, failed = r.Counts.Failed, total = r.Counts.Total },
+            changes = new { objects = changedObjects, count = changes },
             kinds = Enum.GetValues<ObjectKind>().Select(k =>
             {
                 var c = r.For(k);
@@ -268,7 +272,10 @@ public sealed class CompareController : Controller
                 errorSource = o.ErrorSource,
                 errorTarget = o.ErrorTarget,
                 plus,
-                minus
+                minus,
+                // how much changed inside this one object, with its unit, for the row's own count
+                changes = ChangeCount.Of(o),
+                unit = ChangeCount.Unit(o)
             };
         });
         return Json(new { count = items.Count(), items = list });

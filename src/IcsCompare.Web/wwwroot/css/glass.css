@@ -245,3 +245,42 @@ body{background:var(--g-field) fixed !important;background-color:#dbe3f1 !import
   justify-self:stretch;text-align:right;padding-left:12px}
 .r .bdg{justify-self:end;width:auto;max-width:92px;overflow:hidden;text-overflow:ellipsis}
 .gh{grid-template-columns:18px minmax(0,1fr) minmax(0,1fr) 92px}
+
+/* ---- numbers: objects in the headlines, changes on their own line ---------------------------- */
+/* the changes-inside number sits under the split, muted: it is never the headline and never
+   called a difference */
+.statrow .stat .s2{display:block;margin-top:2px;font-size:10px;line-height:1.25;color:#6b7686;
+  font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+[data-theme="dark"] .statrow .stat .s2{color:#9aa4b6}
+
+/* ---- the kind card ------------------------------------------------------------------------- */
+.statrow.four{grid-template-columns:repeat(4,minmax(0,1fr))}
+.statk .kgrid{display:grid;grid-template-columns:1fr 1fr;gap:0 10px;margin-top:3px;min-width:0}
+.statk .krow{display:flex;align-items:center;justify-content:space-between;gap:6px;min-width:0;
+  padding:1px 4px;margin:0 -4px;border:0;border-radius:4px;background:none;font:inherit;
+  font-size:10.5px;line-height:1.35;color:#44505f;cursor:pointer;text-align:left}
+.statk .krow:hover{background:rgba(29,78,216,.10);color:#12356b}
+.statk .krow.on{background:rgba(29,78,216,.16);color:#12356b;font-weight:650}
+.statk .krow .kn{overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.statk .krow .kv{font-variant-numeric:tabular-nums;font-weight:650}
+.statk .khint{font-size:10.5px;color:#7a8494}
+[data-theme="dark"] .statk .krow{color:#c3ccd9}
+[data-theme="dark"] .statk .krow:hover{background:rgba(147,178,255,.14);color:#eaf0fa}
+[data-theme="dark"] .statk .krow.on{background:rgba(147,178,255,.22);color:#fff}
+[data-theme="dark"] .statk .khint{color:#8d97a8}
+@media (max-width:1120px){
+  .statk .krow{font-size:10px;gap:4px}
+  .statk .kgrid{gap:0 6px}
+}
+
+/* a changed row's own count, in the message column, never touching the name or the status.
+   .cchg, not .chg: .chg is the connection chip's own link class and is display:none by default */
+.r .c2 .cchg{font-size:10.5px;color:#6b7686;font-variant-numeric:tabular-nums}
+[data-theme="dark"] .r .c2 .cchg{color:#9aa4b6}
+
+/* the split under the differences number has to be readable in full - it is the proof that the
+   parts add up - so the sub-lines wrap instead of ellipsizing */
+.statrow .stat .s{white-space:normal;overflow:visible;text-overflow:clip;line-height:1.3}
+.statrow .stat .s2{white-space:normal;overflow:visible;text-overflow:clip}
+/* the status filter must show its own word in full at 900, not "difference" */
+@media (max-width:1120px){ #filterStatus{min-width:106px} }

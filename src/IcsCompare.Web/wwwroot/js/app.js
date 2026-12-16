@@ -493,25 +493,38 @@
         (sum.counts.failed ? ' \u00b7 ' + fmt(sum.counts.failed) + ' could not be read' : '')
       : '';
     // One number for "differences", and its parts add up to it: changed + missing + extra + unread.
+    // Every part is objects. The changes inside those objects are a different number, on their own
+    // line, and are never called differences.
     const diffTotal = sum ? sum.counts.different + sum.counts.onlySource + sum.counts.onlyTarget + (sum.counts.failed || 0) : 0;
     $('sDiff').innerHTML = sum ? fmt(diffTotal) : dash;
     $('sDiffSub').textContent = sum
-      ? (sum.counts.different + ' changed \u00b7 ' + sum.counts.onlySource + ' missing \u00b7 ' + sum.counts.onlyTarget + ' extra' +
-         (sum.counts.failed ? ' \u00b7 ' + sum.counts.failed + ' could not be read' : ''))
+      ? (fmt(sum.counts.different) + ' changed \u00b7 ' + fmt(sum.counts.onlySource) + ' missing \u00b7 ' +
+         fmt(sum.counts.onlyTarget) + ' extra \u00b7 ' + fmt(sum.counts.failed || 0) + ' could not be read')
       : '';
+    const chg = $('sDiffChg');
+    if (chg) {
+      const c = sum && sum.changes ? sum.changes : null;
+      chg.textContent = c && c.objects
+        ? fmt(c.count) + ' change' + (c.count === 1 ? '' : 's') + ' inside ' +
+          (c.objects === 1 ? 'this object' : 'these ' + fmt(c.objects) + ' objects')
+        : '';
+    }
     const destructive = syncState.items.filter((x) => x.destructive).length;
     $('sStmt').innerHTML = sum ? fmt(syncState.selected.size) : dash;
     $('sStmtSub').textContent = sum
-      ? (destructive ? destructive + ' destructive held back \u00b7 ' + (syncState.items.length) + ' in the script'
-                     : syncState.items.length + ' in the script')
+      ? (fmt(syncState.items.length) + ' statement' + (syncState.items.length === 1 ? '' : 's') + ' in the script' +
+         (destructive ? ' \u00b7 ' + destructive + ' destructive held back' : ''))
       : '';
     const ar = $('ar-n'); if (ar) ar.innerHTML = sum ? fmt(diffTotal) : dash;
     const strip = $('strip');
     if (strip) {
       strip.classList.remove('hidden');
-      if (sum) {
-        const c = sum.counts.different, m = sum.counts.onlySource, e = sum.counts.onlyTarget, f = sum.counts.failed || 0;
-        const tot = Math.max(1, c + m + e + f);
+      // the strip is sized by objects, one segment per part of the split, in the same four colours
+      // as the badges. With nothing to show it stays neutral instead of painting a full red bar.
+      const c = sum ? sum.counts.different : 0, m = sum ? sum.counts.onlySource : 0;
+      const e = sum ? sum.counts.onlyTarget : 0, f = sum ? (sum.counts.failed || 0) : 0;
+      const tot = c + m + e + f;
+      if (sum && tot > 0) {
         const a = (c * 100 / tot).toFixed(2), b = ((c + m) * 100 / tot).toFixed(2), d2 = ((c + m + e) * 100 / tot).toFixed(2);
         strip.style.background = 'linear-gradient(90deg,#f9b44b 0 ' + a + '%,#f47166 ' + a + '% ' + b +
           '%,#c3ccd9 ' + b + '% ' + d2 + '%,#b42318 ' + d2 + '% 100%)';
@@ -679,7 +692,6 @@
     renderCounts(s.kinds);
     if (!syncState.loaded) loadSync();
     updateCompareState();
-    if (!state.kind) { const first = s.kinds.find((k) => k.count > 0); if (first) state.kind = first.kind; }
     requestAnimationFrame(() => { sizeRows(); setTimeout(sizeRows, 80); });
     if (!pageQuery.get('demo')) loadObjects();
   }
@@ -689,14 +701,59 @@
     $('statusLast').textContent = 'Reading the schema: ' + fmt(total) + ' objects so far';
   }
 
+  const KIND_ORDER = ['Table', 'View', 'Procedure', 'Function', 'Trigger', 'Sequence', 'Synonym', 'Permission'];
+
+  // How many objects of one kind the current view shows. The dropdown used to print every object of
+  // that kind, so "Table (580)" narrowed the list to three rows; the label is now the number of rows
+  // that choosing it gives.
+  function kindCount(k, status) {
+    const c = k || {};
+    const diffs = (c.different || 0) + (c.onlySource || 0) + (c.onlyTarget || 0) + (c.failed || 0);
+    switch (status) {
+      case 'differences': return diffs;
+      case 'different': return c.different || 0;
+      case 'same': return c.same || 0;
+      case 'onlysource': return c.onlySource || 0;
+      case 'onlytarget': return c.onlyTarget || 0;
+      case 'failed': return c.failed || 0;
+      default: return (c.same || 0) + diffs;
+    }
+  }
+
   function renderCounts(kinds) {
-    const order = ['Table', 'View', 'Procedure', 'Function', 'Trigger', 'Sequence', 'Synonym', 'Permission'];
-    const sorted = [...(kinds || [])].sort((a, b) => order.indexOf(a.kind) - order.indexOf(b.kind));
+    const sorted = [...(kinds || [])].sort((a, b) => KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind));
     $('filterKind').innerHTML = '<option value="">all types</option>' +
-      sorted.filter((k) => k.count > 0).map((k) => '<option value="' + esc(k.kind) + '">' + esc(k.kind) + ' (' + fmt(k.count) + ')</option>').join('');
+      sorted.map((k) => ({ kind: k.kind, n: kindCount(k, state.status) }))
+        .filter((k) => k.n > 0)
+        .map((k) => '<option value="' + esc(k.kind) + '">' + esc(k.kind) + ' (' + fmt(k.n) + ')</option>').join('');
     $('filterKind').value = state.kind || '';
     const cs = $('counts');
     if (cs) [...cs.querySelectorAll('.cnt')].forEach((b) => b.classList.toggle('on', b.dataset.status === state.status));
+    paintKinds();
+  }
+
+  // The kind card: the difference count split by type, biggest first. Every number here is objects,
+  // and they add up to the Differences card. Clicking a kind filters the list to it.
+  function paintKinds() {
+    const box = $('kinds');
+    if (!box) return;
+    const sum = state.summary;
+    if (!sum) { box.innerHTML = '<span class="khint">&mdash;</span>'; return; }
+    const rows = (sum.kinds || []).map((k) => ({ kind: k.kind, n: kindCount(k, 'differences') }))
+      .filter((k) => k.n > 0)
+      .sort((a, b) => b.n - a.n || KIND_ORDER.indexOf(a.kind) - KIND_ORDER.indexOf(b.kind));
+    if (!rows.length) { box.innerHTML = '<span class="khint">none</span>'; return; }
+    box.innerHTML = rows.map((r) =>
+      '<button type="button" class="krow' + (state.kind === r.kind ? ' on' : '') + '" data-kind="' + esc(r.kind) + '"' +
+      ' title="' + esc(fmt(r.n) + ' ' + r.kind + (r.n === 1 ? '' : 's') + ' in the differences; click to show only these') + '">' +
+      '<span class="kn">' + esc(r.kind) + '</span><span class="kv">' + fmt(r.n) + '</span></button>').join('');
+    [...box.querySelectorAll('.krow')].forEach((b) => b.addEventListener('click', () => {
+      state.kind = state.kind === b.dataset.kind ? null : b.dataset.kind;
+      state.status = 'differences';
+      const fs = $('filterStatus'); if (fs) fs.value = state.status;
+      renderCounts(state.summary ? state.summary.kinds : []);
+      loadObjects();
+    }));
   }
 
   let listToken = 0;
@@ -723,7 +780,10 @@
       '<span class="dot ' + (ST_DOT[o.status] || 'ex') + '"></span>' +
       '<span class="c1"><span class="nm"><span class="sch">' + esc(o.schema) + '.</span>' + esc(o.name) + '</span>' +
       '<span class="ty">' + esc(shortType(o.kind)) + '</span></span>' +
-      '<span class="c2">' + (o.status === 'failed' && o.error ? '<span class="why" title="' + esc(o.error) + '">' + esc(o.error) + '</span>' : '') + '</span>' +
+      '<span class="c2">' + (o.status === 'failed' && o.error
+        ? '<span class="why" title="' + esc(o.error) + '">' + esc(o.error) + '</span>'
+        : (o.changes ? '<span class="cchg" title="' + esc(fmt(o.changes) + ' ' + o.unit + (o.changes === 1 ? '' : 's') + ' changed inside this object') + '">' +
+            esc(fmt(o.changes) + ' ' + o.unit + (o.changes === 1 ? '' : 's')) + '</span>' : '')) + '</span>' +
       '<span class="bdg ' + (ST_BDG[o.status] || 'ex') + '">' + (o.status === 'different' ? 'Changed' : label(o.status)) + '</span></div>').join('');
 
 
@@ -734,6 +794,7 @@
   const countsEl = $('counts');
   if (countsEl) [...countsEl.querySelectorAll('.cnt')].forEach((el) => el.addEventListener('click', () => {
     state.status = el.dataset.status;
+    renderCounts(state.summary ? state.summary.kinds : []);
     loadObjects();
   }));
 
@@ -1121,6 +1182,7 @@
   $('filterKind').addEventListener('change', (e) => {
     state.kind = e.target.value || null;
     state.selected = null;
+    paintKinds();
     loadObjects();
   });
 
