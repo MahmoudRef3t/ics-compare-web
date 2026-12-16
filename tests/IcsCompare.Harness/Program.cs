@@ -120,7 +120,7 @@ var after1 = await ReadTarget();
 var result2 = SchemaComparer.Compare(source, after1);
 var remaining = result2.Objects.Where(o => o.Status != DiffStatus.Same).ToList();
 Check(remaining.All(o => o.Name is "SP_ONLY_TARGET" or "V_EMP_LIST" or "ST_ISSUE"),
-    "after pass 1 the only differences left are the destructive ones");
+    "after pass 1 the only differences left are the destructive ones: " + string.Join("; ", remaining.Select(Describe)));
 
 var issue2 = result2.Objects.First(o => o.Kind == ObjectKind.Table && o.Name == "ST_ISSUE");
 Check(issue2.Facets.All(f => f.Name is "column:AMOUNT" or "column:OLD_FLAG"),
@@ -140,7 +140,7 @@ var finalDiffs = result3.Objects.Where(o => o.Status != DiffStatus.Same).ToList(
 Check(finalDiffs.Count == 0,
     finalDiffs.Count == 0
         ? "after the script the second compare is clean"
-        : "after the script the compare is still not clean: " + string.Join(", ", finalDiffs.Take(10).Select(d => d.DisplayName + " " + d.Status)));
+        : "after the script the compare is still not clean: " + string.Join("; ", finalDiffs.Take(10).Select(Describe)));
 
 var report = BuildReport();
 Console.WriteLine();
@@ -217,6 +217,14 @@ string BuildReport()
     sb.AppendLine(failures.Count == 0 ? "**RESULT: PASS**" : "**RESULT: FAIL**");
     return sb.ToString();
 }
+
+string Describe(ObjectDiff d)
+{
+    var parts = d.Facets.Select(f => f.Name + "[" + f.Status + "] src=" + Short(f.SourceText) + " tgt=" + Short(f.TargetText));
+    return d.DisplayName + " " + d.Status + " :: " + string.Join(" | ", parts);
+}
+
+static string Short(string? s) => s == null ? "-" : (s.Length > 70 ? s[..70] + "..." : s);
 
 void Check(bool ok, string message)
 {

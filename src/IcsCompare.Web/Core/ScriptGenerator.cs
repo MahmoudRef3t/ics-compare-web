@@ -139,6 +139,9 @@ public static class ScriptGenerator
     private static void AddTable(SyncScript script, ObjectDiff d, ComparisonResult result, ScriptOptions options)
     {
         var table = Q(d.Schema, d.Name);
+        var createdTable = false;
+        var droppedDefaults = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
+        var handledIndexes = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
 
         if (d.Status == DiffStatus.OnlyInTarget)
         {
@@ -164,15 +167,17 @@ public static class ScriptGenerator
                 Group = "Create", ObjectName = d.DisplayName, Kind = "TABLE", Text = text,
                 Note = "columns only; keys and indexes follow in their own group"
             }, options);
-            return;
+            // fall through: the columns are in the CREATE, but the keys, foreign keys and indexes
+            // of the new table still have to be scripted from their facets.
+            createdTable = true;
         }
 
-        var droppedDefaults = new HashSet<string>(StringComparer.OrdinalIgnoreCase);
         foreach (var f in d.Facets)
         {
             if (f.Name == "definition") continue;
             var (prefix, name) = Split(f.Name);
             var col = Quote(name);
+            if (createdTable && prefix == "column") continue;
             switch (prefix)
             {
                 case "column":
@@ -216,6 +221,23 @@ public static class ScriptGenerator
                                 ": identity column changed, which ALTER COLUMN cannot do; review by hand");
                             continue;
                         }
+                        // An index that references the column blocks ALTER COLUMN, so drop it first
+                        // and put back the source version once the column is changed.
+                        var dependent = d.Facets
+                            .Where(x => x.Name.StartsWith("index:", StringComparison.OrdinalIgnoreCase)
+                                        && Mentions(x.SourceText ?? x.TargetText ?? "", name))
+                            .ToList();
+                        foreach (var ix in dependent)
+                        {
+                            handledIndexes.Add(ix.Name);
+                            Add(script, new ScriptStatement
+                            {
+                                Group = "Alter", ObjectName = d.DisplayName, Kind = "INDEX",
+                                Text = $"DROP INDEX {Quote(ix.Name["index:".Length..])} ON {table};\nGO",
+                                Note = "dropped so the column can be altered, recreated below"
+                            }, options);
+                        }
+
                         var narrowing = IsNarrowing(StripOrder(f.TargetText!), StripOrder(f.SourceText!))
                             || (!StripOrder(f.TargetText!).Contains("NOT NULL", StringComparison.OrdinalIgnoreCase)
                                 && StripOrder(f.SourceText!).Contains("NOT NULL", StringComparison.OrdinalIgnoreCase));
@@ -226,10 +248,19 @@ public static class ScriptGenerator
                             Destructive = narrowing,
                             Note = narrowing ? "narrower type or NULL to NOT NULL: existing data may block this or be truncated" : null
                         }, options);
+
+                        foreach (var ix in dependent.Where(x => x.SourceText != null))
+                            Add(script, new ScriptStatement
+                            {
+                                Group = "Alter", ObjectName = d.DisplayName, Kind = "INDEX",
+                                Text = "CREATE " + IndexWithTable(ix.SourceText!, table) + ";\nGO",
+                                Note = "recreated after the column change"
+                            }, options);
                     }
                     break;
 
                 case "index":
+                    if (handledIndexes.Contains(f.Name)) break;
                     if (f.Status is FacetStatus.Added or FacetStatus.Changed)
                     {
                         if (f.Status == FacetStatus.Changed)
@@ -377,6 +408,12 @@ public static class ScriptGenerator
     {
         int i = facet.IndexOf(':');
         return i < 0 ? ("", facet) : (facet[..i].ToLowerInvariant(), facet[(i + 1)..]);
+    }
+
+    private static bool Mentions(string text, string identifier)
+    {
+        var pattern = "(?<![A-Za-z0-9_])" + Regex.Escape(identifier) + "(?![A-Za-z0-9_])";
+        return Regex.IsMatch(text, pattern, RegexOptions.IgnoreCase);
     }
 
     private static bool Contains(string? s, string v) => s != null && s.Contains(v, StringComparison.OrdinalIgnoreCase);
