@@ -36,18 +36,20 @@ public sealed class SchemaReader
         {
             Server = conn.DataSource,
             Database = conn.Database,
-            MajorVersion = await ScalarIntAsync(conn, "SELECT CAST(SERVERPROPERTY('ProductMajorVersion') AS int)", ct)
+            MajorVersion = await MajorVersionAsync(conn, ct)
         };
 
         // ---- phase 1: counts -----------------------------------------------------------------
         var countWatch = Stopwatch.StartNew();
         var objects = new List<(int Id, string Schema, string Name, ObjectKind Kind)>();
-        await using (var cmd = new SqlCommand(@"
+        const string countSql = @"
 SELECT o.object_id, s.name AS schema_name, o.name, RTRIM(o.type) AS type
 FROM sys.objects o
 JOIN sys.schemas s ON s.schema_id = o.schema_id
 WHERE o.is_ms_shipped = 0
-  AND o.type IN ('U','V','P','PC','FN','IF','TF','TR','SO','SN')", conn))
+  AND o.type IN ('U','V','P','PC','FN','IF','TF','TR','SO','SN')";
+        SqlGuard.AssertReadOnly(countSql);
+        await using (var cmd = new SqlCommand(countSql, conn))
         await using (var r = await cmd.ExecuteReaderAsync(ct))
         {
             while (await r.ReadAsync(ct))
@@ -155,6 +157,7 @@ WHERE o.is_ms_shipped = 0
         await conn.OpenAsync(ct);
         var sql = "SELECT m.object_id, m.definition FROM sys.sql_modules m WHERE m.object_id IN (" +
                   string.Join(",", ids.Select((_, i) => "@p" + i)) + ")";
+        SqlGuard.AssertReadOnly(sql);
         await using var cmd = new SqlCommand(sql, conn) { CommandTimeout = 60 };
         for (int i = 0; i < ids.Count; i++) cmd.Parameters.AddWithValue("@p" + i, ids[i]);
         await using var r = await cmd.ExecuteReaderAsync(CommandBehavior.SequentialAccess, ct);
@@ -180,7 +183,7 @@ WHERE o.is_ms_shipped = 0
             var inList = string.Join(",", ids.Select((_, i) => "@p" + i));
             SqlParameter[] P(SqlCommand c) => ids.Select((id, i) => new SqlParameter("@p" + i, id)).ToArray();
 
-            await using (var cmd = new SqlCommand($@"
+            var columnsSql = $@"
 SELECT c.object_id, c.column_id, c.name, ty.name, c.max_length, c.precision, c.scale,
        c.is_nullable, c.is_identity, c.is_computed, c.collation_name, c.is_rowguidcol, c.is_sparse,
        dc.name, dc.definition, cc.definition, cc.is_persisted, ic.seed_value, ic.increment_value
@@ -190,7 +193,9 @@ LEFT JOIN sys.default_constraints dc ON dc.parent_object_id = c.object_id AND dc
 LEFT JOIN sys.computed_columns cc ON cc.object_id = c.object_id AND cc.column_id = c.column_id
 LEFT JOIN sys.identity_columns ic ON ic.object_id = c.object_id AND ic.column_id = c.column_id
 WHERE c.object_id IN ({inList})
-ORDER BY c.object_id, c.column_id", conn))
+ORDER BY c.object_id, c.column_id";
+            SqlGuard.AssertReadOnly(columnsSql);
+            await using (var cmd = new SqlCommand(columnsSql, conn))
             {
                 foreach (var p in P(cmd)) cmd.Parameters.Add(p);
                 await using var r = await cmd.ExecuteReaderAsync(ct);
@@ -226,7 +231,7 @@ ORDER BY c.object_id, c.column_id", conn))
                 }
             }
 
-            await using (var cmd = new SqlCommand($@"
+            var indexSql = $@"
 SELECT i.object_id, i.name, i.type_desc, i.is_unique, i.is_primary_key, i.is_unique_constraint,
        i.has_filter, i.filter_definition,
        STUFF((SELECT ', ' + c.name + CASE WHEN ic.is_descending_key = 1 THEN ' DESC' ELSE ' ASC' END
@@ -241,7 +246,9 @@ SELECT i.object_id, i.name, i.type_desc, i.is_unique, i.is_primary_key, i.is_uni
               ORDER BY ic.index_column_id FOR XML PATH(''), TYPE).value('.', 'nvarchar(max)'), 1, 2, '') AS included_columns
 FROM sys.indexes i
 WHERE i.object_id IN ({inList}) AND i.type > 0 AND i.is_hypothetical = 0
-ORDER BY i.object_id, i.index_id", conn))
+ORDER BY i.object_id, i.index_id";
+            SqlGuard.AssertReadOnly(indexSql);
+            await using (var cmd = new SqlCommand(indexSql, conn))
             {
                 foreach (var p in P(cmd)) cmd.Parameters.Add(p);
                 await using var r = await cmd.ExecuteReaderAsync(ct);
@@ -277,7 +284,7 @@ ORDER BY i.object_id, i.index_id", conn))
                 }
             }
 
-            await using (var cmd = new SqlCommand($@"
+            var fkSql = $@"
 SELECT fk.parent_object_id, fk.name,
        STUFF((SELECT ', ' + c.name FROM sys.foreign_key_columns fkc
               JOIN sys.columns c ON c.object_id = fkc.parent_object_id AND c.column_id = fkc.parent_column_id
@@ -290,7 +297,9 @@ SELECT fk.parent_object_id, fk.name,
               FOR XML PATH(''), TYPE).value('.', 'nvarchar(max)'), 1, 2, '') AS ref_cols,
        fk.delete_referential_action_desc, fk.update_referential_action_desc, fk.is_disabled, fk.is_not_trusted
 FROM sys.foreign_keys fk
-WHERE fk.parent_object_id IN ({inList})", conn))
+WHERE fk.parent_object_id IN ({inList})";
+            SqlGuard.AssertReadOnly(fkSql);
+            await using (var cmd = new SqlCommand(fkSql, conn))
             {
                 foreach (var p in P(cmd)) cmd.Parameters.Add(p);
                 await using var r = await cmd.ExecuteReaderAsync(ct);
@@ -306,10 +315,12 @@ WHERE fk.parent_object_id IN ({inList})", conn))
                 }
             }
 
-            await using (var cmd = new SqlCommand($@"
+            var checkSql = $@"
 SELECT cc.parent_object_id, cc.name, cc.definition, cc.is_disabled, cc.is_not_trusted
 FROM sys.check_constraints cc
-WHERE cc.parent_object_id IN ({inList})", conn))
+WHERE cc.parent_object_id IN ({inList})";
+            SqlGuard.AssertReadOnly(checkSql);
+            await using (var cmd = new SqlCommand(checkSql, conn))
             {
                 foreach (var p in P(cmd)) cmd.Parameters.Add(p);
                 await using var r = await cmd.ExecuteReaderAsync(ct);
@@ -332,16 +343,19 @@ WHERE cc.parent_object_id IN ({inList})", conn))
         foreach (var seq in objects.Where(o => o.Kind == ObjectKind.Sequence))
         {
             var obj = snapshot.Objects[SchemaObject.SchemaKey(seq.Kind, seq.Schema, seq.Name)];
-            await using var cmd = new SqlCommand(@"
+            const string seqSql = @"
 SELECT TYPE_NAME(s.user_type_id), s.start_value, s.increment, s.minimum_value, s.maximum_value, s.is_cycling, s.cache_size
 FROM sys.sequences s
 JOIN sys.schemas sc ON sc.schema_id = s.schema_id
-WHERE s.object_id = @id", conn);
+WHERE s.object_id = @id";
+            SqlGuard.AssertReadOnly(seqSql);
+            await using var cmd = new SqlCommand(seqSql, conn);
             cmd.Parameters.AddWithValue("@id", seq.Id);
             await using var r = await cmd.ExecuteReaderAsync(ct);
             if (await r.ReadAsync(ct))
             {
-                var text = $"CREATE SEQUENCE [{seq.Schema}].[{seq.Name}] AS {r.GetString(0)} START WITH {r.GetValue(1)} INCREMENT BY {r.GetValue(2)} " +
+                var typeName = r.IsDBNull(0) ? "bigint" : Convert.ToString(r.GetValue(0)) ?? "bigint";
+                var text = $"CREATE SEQUENCE [{seq.Schema}].[{seq.Name}] AS {typeName} START WITH {r.GetValue(1)} INCREMENT BY {r.GetValue(2)} " +
                            $"MINVALUE {r.GetValue(3)} MAXVALUE {r.GetValue(4)} " +
                            (r.GetBoolean(5) ? "CYCLE" : "NO CYCLE") + (r.IsDBNull(6) ? "" : " CACHE " + r.GetValue(6));
                 obj.Facets["definition"] = text;
@@ -356,7 +370,9 @@ WHERE s.object_id = @id", conn);
         foreach (var syn in objects.Where(o => o.Kind == ObjectKind.Synonym))
         {
             var obj = snapshot.Objects[SchemaObject.SchemaKey(syn.Kind, syn.Schema, syn.Name)];
-            await using var cmd = new SqlCommand("SELECT base_object_name FROM sys.synonyms WHERE object_id = @id", conn);
+            const string synSql = "SELECT base_object_name FROM sys.synonyms WHERE object_id = @id";
+            SqlGuard.AssertReadOnly(synSql);
+            await using var cmd = new SqlCommand(synSql, conn);
             cmd.Parameters.AddWithValue("@id", syn.Id);
             var baseName = await cmd.ExecuteScalarAsync(ct) as string;
             if (baseName != null)
@@ -369,7 +385,7 @@ WHERE s.object_id = @id", conn);
 
     private static async Task ReadPermissionsAsync(SqlConnection conn, DatabaseSnapshot snapshot, CancellationToken ct)
     {
-        await using var cmd = new SqlCommand(@"
+        const string permSql = @"
 SELECT pr.name, p.permission_name, p.state_desc, p.class_desc,
        OBJECT_SCHEMA_NAME(p.major_id) AS obj_schema, OBJECT_NAME(p.major_id) AS obj_name,
        SCHEMA_NAME(p.major_id) AS schema_name
@@ -377,7 +393,9 @@ FROM sys.database_permissions p
 JOIN sys.database_principals pr ON pr.principal_id = p.grantee_principal_id
 WHERE p.class IN (1, 3)
   AND pr.name NOT IN ('public', 'guest')
-  AND pr.type IN ('S','U','G','R','E','X')", conn);
+  AND pr.type IN ('S','U','G','R','E','X')";
+        SqlGuard.AssertReadOnly(permSql);
+        await using var cmd = new SqlCommand(permSql, conn);
         await using var r = await cmd.ExecuteReaderAsync(ct);
         while (await r.ReadAsync(ct))
         {
@@ -405,11 +423,19 @@ WHERE p.class IN (1, 3)
             yield return all.GetRange(i, Math.Min(size, all.Count - i));
     }
 
-    private static async Task<int> ScalarIntAsync(SqlConnection conn, string sql, CancellationToken ct)
+    /// ProductMajorVersion is NULL on some servers, so fall back to ProductVersion and finally to 16.
+    private static async Task<int> MajorVersionAsync(SqlConnection conn, CancellationToken ct)
     {
-        await using var cmd = new SqlCommand(sql, conn);
-        var v = await cmd.ExecuteScalarAsync(ct);
-        return v == null || v == DBNull.Value ? 0 : Convert.ToInt32(v);
+        await using var cmd = new SqlCommand(@"
+SELECT CONVERT(nvarchar(20), SERVERPROPERTY('ProductMajorVersion')),
+       CONVERT(nvarchar(40), SERVERPROPERTY('ProductVersion'))", conn);
+        await using var r = await cmd.ExecuteReaderAsync(ct);
+        if (!await r.ReadAsync(ct)) return 16;
+        var major = r.IsDBNull(0) ? "" : Convert.ToString(r.GetValue(0)) ?? "";
+        var version = r.IsDBNull(1) ? "" : Convert.ToString(r.GetValue(1)) ?? "";
+        if (int.TryParse(major, out var m)) return m;
+        if (int.TryParse(version.Split('.').FirstOrDefault(), out var m2)) return m2;
+        return 16;
     }
 
     private static string Trim(string s) => s.Length > 400 ? s[..400] : s;

@@ -1,10 +1,16 @@
 (() => {
   const $ = (id) => document.getElementById(id);
+  const STORED = '__stored__';
   const state = { jobId: null, kind: null, status: 'all', q: '', selected: null, showAll: false, script: null, scriptGroup: null };
 
+  const sides = {
+    src: { name: 'Source', server: '', auth: 'sql', user: '', pass: '', storedPass: false, dbs: [], db: '' },
+    tgt: { name: 'Target', server: '', auth: 'sql', user: '', pass: '', storedPass: false, dbs: [], db: '' }
+  };
+
+  // theme -----------------------------------------------------------------------------------
   const pageQuery = new URLSearchParams(location.search);
-  const savedTheme = pageQuery.get('theme') || localStorage.getItem('theme') || 'light';
-  setTheme(savedTheme);
+  setTheme(pageQuery.get('theme') || localStorage.getItem('theme') || 'light');
   $('themeToggle').addEventListener('click', (e) => {
     const t = e.target.closest('[data-theme]');
     if (t) setTheme(t.dataset.theme);
@@ -15,34 +21,182 @@
     [...$('themeToggle').children].forEach((el) => el.classList.toggle('on', el.dataset.theme === t));
   }
 
-  const readSide = (p) => ({
-    server: $(p + 'Server').value.trim(),
-    database: $(p + 'Db').value.trim(),
-    useWindowsAuth: $(p + 'Auth').value === 'windows',
-    userName: $(p + 'User').value.trim(),
-    password: $(p + 'Pass').value,
-    trustServerCertificate: true,
-    encrypt: true
-  });
+  const cap = (s) => sides[s].name;
 
-  const cap = (s) => (s === 'src' ? 'Source' : 'Target');
-
-  async function test(side) {
-    const msg = $('msg' + cap(side));
-    msg.className = 'conn-msg';
-    msg.textContent = 'connecting...';
+  // remember --------------------------------------------------------------------------------
+  async function loadRemembered() {
     try {
-      const r = await fetch('api/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(readSide(side)) });
+      const r = await fetch('api/connection');
+      if (!r.ok) return;
       const j = await r.json();
-      if (j.ok) { msg.className = 'conn-msg ok'; msg.textContent = 'connected: ' + (j.database || '') + ' on SQL ' + (j.version || ''); }
-      else { msg.className = 'conn-msg bad'; msg.textContent = j.error || 'failed'; }
-    } catch (e) { msg.className = 'conn-msg bad'; msg.textContent = String(e); }
+      if (j.protection) $('credNote').textContent =
+        'The password is remembered on this machine, encrypted with ASP.NET Core Data Protection (' + j.protection +
+        '). It is never stored in plain text, never logged, and never sent back to this page.';
+      if (!j.server) return;
+      for (const k of ['src', 'tgt']) {
+        const s = sides[k];
+        s.server = j.server; s.auth = j.auth || 'sql'; s.user = j.user || '';
+        s.storedPass = !!j.hasPassword;
+        $(k + 'Server').value = s.server;
+        $(k + 'User').value = s.user;
+        setAuth(k, s.auth);
+        if (s.storedPass) {
+          const p = $(k + 'Pass');
+          p.value = '';
+          p.placeholder = 'saved password in use';
+          p.dataset.stored = '1';
+        }
+      }
+    } catch { /* the page still works without it */ }
   }
-  $('testSource').addEventListener('click', () => test('src'));
-  $('testTarget').addEventListener('click', () => test('tgt'));
+  loadRemembered();
 
+  // side wiring -----------------------------------------------------------------------------
+  for (const k of ['src', 'tgt']) {
+    const s = sides[k];
+    $(k + 'Server').addEventListener('input', (e) => { s.server = e.target.value; s.dbs = []; s.db = ''; refreshPicked(k); updateCompareState(); });
+    $(k + 'User').addEventListener('input', (e) => { s.user = e.target.value; });
+    $(k + 'Pass').addEventListener('input', (e) => { s.pass = e.target.value; s.storedPass = false; delete e.target.dataset.stored; e.target.placeholder = ''; });
+    $(k + 'AuthPick').addEventListener('click', (e) => {
+      const b = e.target.closest('[data-auth]');
+      if (b) { setAuth(k, b.dataset.auth); s.dbs = []; s.db = ''; refreshPicked(k); }
+    });
+    $('load' + cap(k)).addEventListener('click', () => loadDatabases(k));
+    $('test' + cap(k)).addEventListener('click', () => test(k));
+    $(k === 'src' ? 'dbFilterSource' : 'dbFilterTarget').addEventListener('input', (e) => renderDbList(k, e.target.value));
+    $('sys' + cap(k)).addEventListener('change', () => { if (sides[k].dbs.length) loadDatabases(k); });
+  }
+
+  function setAuth(k, auth) {
+    const s = sides[k];
+    s.auth = auth;
+    [...$(k + 'AuthPick').children].forEach((b) => b.classList.toggle('on', b.dataset.auth === auth));
+    const windows = auth === 'windows';
+    $(k + 'UserField').classList.toggle('hide', windows);
+    $(k + 'PassField').classList.toggle('hide', windows);
+  }
+
+  function readSide(k) {
+    const s = sides[k];
+    return {
+      server: $(k + 'Server').value.trim(),
+      database: s.db || '',
+      useWindowsAuth: s.auth === 'windows',
+      userName: $(k + 'User').value.trim(),
+      password: s.storedPass && !$(k + 'Pass').value ? STORED : $(k + 'Pass').value,
+      trustServerCertificate: true,
+      encrypt: true,
+      remember: true,
+      includeSystem: $('sys' + cap(k)).checked
+    };
+  }
+
+  function clearErrors(k) {
+    ['Server', 'Auth', 'User', 'Pass', 'Db', 'Server2'].forEach((f) => { const el = $('err' + cap(k) + f); if (el) el.textContent = ''; });
+    $('msg' + cap(k)).textContent = '';
+  }
+
+  function showError(k, field, error, exceptionName) {
+    const map = { server: 'Server', password: 'Pass', auth: 'Auth', user: 'User', database: 'Db' };
+    const el = $('err' + cap(k) + (map[field] || 'Server'));
+    if (!el) return;
+    el.innerHTML = '';
+    el.appendChild(document.createTextNode(error.message));
+    if (error.serverMessage && error.serverMessage !== error.message) {
+      const d = document.createElement('span');
+      d.className = 'srvmsg';
+      d.textContent = error.serverMessage;
+      el.appendChild(d);
+    }
+    if (exceptionName) {
+      const d = document.createElement('span');
+      d.className = 'srvmsg';
+      d.textContent = exceptionName;
+      el.appendChild(d);
+    }
+  }
+
+  async function loadDatabases(k) {
+    clearErrors(k);
+    const btn = $('load' + cap(k));
+    btn.disabled = true;
+    $('msg' + cap(k)).textContent = 'connecting...';
+    try {
+      const r = await fetch('api/databases', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(readSide(k)) });
+      const j = await r.json();
+      if (!j.ok) {
+        $('msg' + cap(k)).textContent = '';
+        showError(k, j.error.field, j.error, j.exception);
+        return;
+      }
+      sides[k].dbs = j.databases || [];
+      $('dbField' + cap(k)).classList.remove('hide');
+      $('msg' + cap(k)).textContent = sides[k].dbs.length + ' databases';
+      renderDbList(k, '');
+      if (j.protection) sides[k].storedPass = true;
+    } catch (e) {
+      showError(k, 'server', { message: 'The request to the app failed: ' + e, serverMessage: '' }, 'ClientError');
+    } finally {
+      btn.disabled = false;
+    }
+  }
+
+  function renderDbList(k, filter) {
+    const s = sides[k];
+    const list = $('dbList' + cap(k));
+    const f = (filter || '').toLowerCase();
+    const items = s.dbs.filter((d) => !f || d.name.toLowerCase().includes(f));
+    if (!items.length) { list.innerHTML = '<div class="dbrow"><span class="nm">No database matches.</span></div>'; return; }
+    list.innerHTML = items.map((d) =>
+      '<div class="dbrow ' + (s.db === d.name ? 'on ' : '') + (d.system ? 'sys' : '') + '" data-name="' + d.name.replace(/"/g, '&quot;') + '">' +
+      '<span class="nm">' + d.name + '</span>' +
+      '<span class="meta">' + (d.system ? 'system' : d.state + ' &middot; ' + d.recovery + ' &middot; compat ' + d.compat) + '</span></div>').join('');
+    [...list.querySelectorAll('.dbrow')].forEach((row) => row.addEventListener('click', () => {
+      if (!row.dataset.name) return;
+      s.db = row.dataset.name;
+      [...list.querySelectorAll('.dbrow')].forEach((r) => r.classList.toggle('on', r === row));
+      refreshPicked(k);
+    }));
+  }
+
+  function refreshPicked(k) {
+    const el = $('picked' + cap(k));
+    const s = sides[k];
+    el.textContent = s.db ? s.server + ' / ' + s.db : 'No database selected';
+    el.classList.toggle('has', !!s.db);
+    updateCompareState();
+  }
+
+  function updateCompareState() {
+    $('compareBtn').disabled = !(sides.src.db && sides.tgt.db && sides.src.server && sides.tgt.server);
+  }
+
+  async function test(k) {
+    clearErrors(k);
+    $('msg' + cap(k)).textContent = 'testing...';
+    try {
+      const r = await fetch('api/test', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(readSide(k)) });
+      const j = await r.json();
+      if (j.ok) {
+        $('msg' + cap(k)).textContent = 'connected: ' + j.database + ' on SQL ' + j.version + ' (' + j.edition + ')';
+        $('msg' + cap(k)).className = 'conn-msg ok';
+        $('dot' + cap(k)).className = 'dot';
+      } else {
+        $('msg' + cap(k)).textContent = 'connection failed';
+        $('msg' + cap(k)).className = 'conn-msg bad';
+        $('dot' + cap(k)).className = 'dot idle';
+        showError(k, j.error.field, j.error, j.exception);
+      }
+    } catch (e) {
+      $('msg' + cap(k)).textContent = '';
+      showError(k, 'server', { message: 'The request to the app failed: ' + e, serverMessage: '' }, 'ClientError');
+    }
+  }
+
+  // compare ---------------------------------------------------------------------------------
   $('compareBtn').addEventListener('click', async () => {
     $('compareBtn').disabled = true;
+    clearErrors('src'); clearErrors('tgt');
     $('rows').innerHTML = '<div class="empty"><b>Reading both databases</b><span>The counts come from the catalogs first, then the code in batches.</span></div>';
     try {
       const r = await fetch('api/compare', {
@@ -50,9 +204,13 @@
         body: JSON.stringify({ source: readSide('src'), target: readSide('tgt'), batchSize: 100, maxParallel: 4, ignoreFormatting: true })
       });
       const j = await r.json();
-      if (!j.ok) { $('rows').innerHTML = '<div class="empty"><b>Could not start</b><span>' + (j.error || '') + '</span></div>'; $('compareBtn').disabled = false; return; }
+      if (!j.ok) {
+        $('rows').innerHTML = '<div class="empty"><b>Could not start</b><span>' + (j.error && j.error.message ? j.error.message : j.error || '') + '</span></div>';
+        $('compareBtn').disabled = false;
+        return;
+      }
       state.jobId = j.jobId;
-      ['src', 'tgt'].forEach((s) => { $('form' + cap(s)).classList.add('hide'); $('prog' + cap(s)).classList.remove('hide'); $('actions' + cap(s)).classList.add('hide'); });
+      ['src', 'tgt'].forEach((k) => { $('form' + cap(k)).classList.add('hide'); $('prog' + cap(k)).classList.remove('hide'); });
       $('dotSource').classList.add('busy'); $('dotTarget').classList.add('busy');
       $('stateSource').textContent = 'reading'; $('stateTarget').textContent = 'reading';
       poll();
@@ -68,26 +226,26 @@
     const p = await r.json();
     paintProgress(p);
     if (p.phase === 'done') { await loadSummary(); return; }
-    if (p.phase === 'error') { showError(p.error || 'The comparison failed.'); return; }
+    if (p.phase === 'error') { showRunError(p.error || 'The comparison failed.'); return; }
     setTimeout(poll, 350);
   }
 
   function paintProgress(p) {
-    [['source', 'src'], ['target', 'tgt']].forEach(([side, el]) => {
+    [['source', 'src'], ['target', 'tgt']].forEach(([side, k]) => {
       const s = p[side];
-      $('state' + cap(el)).textContent = p.phase;
-      $('dot' + cap(el)).className = 'dot ' + (p.phase === 'done' ? '' : 'busy');
-      $(el + 'Label').textContent = s.label || '';
+      $('state' + cap(k)).textContent = p.phase;
+      $('dot' + cap(k)).className = 'dot ' + (p.phase === 'done' ? '' : 'busy');
+      $(k + 'Label').textContent = s.label || '';
       const pct = s.total ? Math.round((s.read / s.total) * 100) : 0;
       const verb = p.phase === 'done' ? 'Read' : 'Reading';
-      $(el + 'ProgLine').innerHTML = verb + ' <b>' + fmt(s.read) + '</b> / ' + fmt(s.total) + (s.failed ? ' &middot; <span class="failnote">' + s.failed + ' failed</span>' : '');
+      $(k + 'ProgLine').innerHTML = verb + ' <b>' + fmt(s.read) + '</b> / ' + fmt(s.total) + (s.failed ? ' &middot; <span class="failnote">' + s.failed + ' failed</span>' : '');
+      $(k + 'Pct').textContent = pct + '%';
+      $(k + 'Bar').style.width = pct + '%';
       if (p.phase !== 'done' && s.kinds && s.kinds.length) renderLiveRail(s.kinds);
-      $(el + 'Pct').textContent = pct + '%';
-      $(el + 'Bar').style.width = pct + '%';
     });
   }
 
-  function showError(msg) {
+  function showRunError(msg) {
     const bar = document.createElement('div');
     bar.className = 'errorbar';
     bar.textContent = msg;
@@ -109,10 +267,7 @@
     $('stateSource').textContent = 'read in ' + (s.readMs / 1000).toFixed(1) + ' s';
     $('stateTarget').textContent = 'compared in ' + (s.compareMs / 1000).toFixed(2) + ' s';
     renderRail(s.kinds);
-    if (!state.kind) {
-      const first = s.kinds.find((k) => k.count > 0);
-      if (first) state.kind = first.kind;
-    }
+    if (!state.kind) { const first = s.kinds.find((k) => k.count > 0); if (first) state.kind = first.kind; }
     if (!pageQuery.get('demo')) loadObjects();
   }
 
@@ -165,9 +320,7 @@
   function renderChips() {
     const opts = [['all', 'All'], ['different', 'Different'], ['onlysource', 'Only source'], ['onlytarget', 'Only target'], ['failed', 'Failed']];
     $('chips').innerHTML = opts.map(([v, l]) => '<span class="chip-f ' + (state.status === v ? 'on' : '') + '" data-status="' + v + '">' + l + '</span>').join('');
-    [...$('chips').querySelectorAll('.chip-f')].forEach((el) => el.addEventListener('click', () => {
-      state.status = el.dataset.status; loadObjects();
-    }));
+    [...$('chips').querySelectorAll('.chip-f')].forEach((el) => el.addEventListener('click', () => { state.status = el.dataset.status; loadObjects(); }));
   }
 
   $('search').addEventListener('input', (e) => {
@@ -275,16 +428,14 @@
     if (!r.ok) return;
     const j = await r.json();
     state.jobId = j.jobId;
-    ['src', 'tgt'].forEach((s) => { $('form' + cap(s)).classList.add('hide'); $('prog' + cap(s)).classList.remove('hide'); $('actions' + cap(s)).classList.add('hide'); });
+    ['src', 'tgt'].forEach((k) => { $('form' + cap(k)).classList.add('hide'); $('prog' + cap(k)).classList.remove('hide'); });
     $('dotSource').classList.add('busy'); $('dotTarget').classList.add('busy');
     if (kind === 'midread') {
       await new Promise((res) => setTimeout(res, 700));
-      const p = await (await fetch('api/progress/' + state.jobId)).json();
-      paintProgress(p);
+      paintProgress(await (await fetch('api/progress/' + state.jobId)).json());
       return;
     }
-    const p = await (await fetch('api/progress/' + state.jobId)).json();
-    paintProgress(p);
+    paintProgress(await (await fetch('api/progress/' + state.jobId)).json());
     await loadSummary();
     state.kind = 'Procedure'; await loadObjects();
     const row = [...$('rows').querySelectorAll('.row')].find((el) => el.textContent.includes('SP_ISSUE_SAVE'));

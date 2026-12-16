@@ -8,8 +8,77 @@ namespace IcsCompare.Web.Controllers;
 public sealed class CompareController : Controller
 {
     private readonly ComparisonJobs _jobs;
+    private readonly CredentialStore _credentials;
 
-    public CompareController(ComparisonJobs jobs) => _jobs = jobs;
+    public CompareController(ComparisonJobs jobs, CredentialStore credentials)
+    {
+        _jobs = jobs;
+        _credentials = credentials;
+    }
+
+    /// <summary>What the page may know about the remembered connection. The password itself never leaves the server.</summary>
+    [HttpGet("api/connection")]
+    public IActionResult Connection()
+    {
+        var state = _credentials.Read();
+        return Json(new
+        {
+            server = state.Server,
+            auth = state.Auth,
+            user = state.UserName,
+            hasPassword = state.HasPassword,
+            protection = state.Protection,
+            stored = _credentials.Load() != null
+        });
+    }
+
+    [HttpPost("api/connection/forget")]
+    public IActionResult Forget()
+    {
+        _credentials.Clear();
+        return Json(new { ok = true });
+    }
+
+    [HttpPost("api/databases")]
+    public async Task<IActionResult> Databases([FromBody] ConnectionRequest request)
+    {
+        try
+        {
+            var resolved = Resolve(request);
+            var list = await ServerProbe.ListDatabasesAsync(resolved.Build(), request.IncludeSystem);
+            if (request.Remember) SaveRemembered(request, resolved);
+            return Json(new { ok = true, databases = list, protection = _credentials.Protection });
+        }
+        catch (Exception ex)
+        {
+            return Json(new { ok = false, error = SqlErrors.Map(ex), exception = ex.GetType().Name });
+        }
+    }
+
+    /// <summary>The page sends a marker instead of the password when one is remembered.</summary>
+    private ConnectionRequest Resolve(ConnectionRequest request)
+    {
+        if (request.Password != StoredMarker) return request;
+        var stored = _credentials.Load();
+        if (stored == null) return request;
+        request.Password = stored.Password;
+        if (string.IsNullOrWhiteSpace(request.UserName)) request.UserName = stored.UserName;
+        if (string.IsNullOrWhiteSpace(request.Server)) request.Server = stored.Server;
+        return request;
+    }
+
+    private void SaveRemembered(ConnectionRequest request, ConnectionRequest resolved)
+    {
+        _credentials.Save(new StoredConnection
+        {
+            Server = request.Server.Trim(),
+            Auth = request.UseWindowsAuth ? "windows" : "sql",
+            UserName = request.UserName.Trim(),
+            Password = request.UseWindowsAuth ? "" : resolved.Password
+        });
+    }
+
+    public const string StoredMarker = "__stored__";
 
     [HttpGet("/")]
     public IActionResult Index() => View();
@@ -19,18 +88,20 @@ public sealed class CompareController : Controller
     {
         try
         {
-            var cs = request.Build();
-            await using var conn = new Microsoft.Data.SqlClient.SqlConnection(cs);
-            await conn.OpenAsync();
-            await using var cmd = new Microsoft.Data.SqlClient.SqlCommand(
-                "SELECT CAST(SERVERPROPERTY('ProductMajorVersion') AS nvarchar(10)) + '|' + DB_NAME() + '|' + CONVERT(nvarchar(30), SERVERPROPERTY('Collation'))", conn);
-            var value = (string?)await cmd.ExecuteScalarAsync() ?? "";
-            var parts = value.Split('|');
-            return Json(new { ok = true, version = parts.ElementAtOrDefault(0), database = parts.ElementAtOrDefault(1), collation = parts.ElementAtOrDefault(2) });
+            var info = await ServerProbe.ProbeAsync(Resolve(request).Build());
+            return Json(new
+            {
+                ok = true,
+                version = info.Version,
+                majorVersion = info.MajorVersion,
+                database = info.Database,
+                collation = info.Collation,
+                edition = info.Edition
+            });
         }
         catch (Exception ex)
         {
-            return Json(new { ok = false, error = ex.Message });
+            return Json(new { ok = false, error = SqlErrors.Map(ex), exception = ex.GetType().Name });
         }
     }
 
@@ -40,6 +111,8 @@ public sealed class CompareController : Controller
         if (request.Source == null || request.Target == null)
             return Json(new { ok = false, error = "Both databases are required." });
 
+        request.Source = Resolve(request.Source);
+        request.Target = Resolve(request.Target);
         var job = _jobs.Create(request.Source.Describe(), request.Target.Describe());
         var options = new ReadOptions
         {

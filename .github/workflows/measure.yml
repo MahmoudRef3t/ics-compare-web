@@ -48,6 +48,7 @@ jobs:
           if [ "$ready" != "1" ]; then echo "SQL Server did not start"; docker logs mssql | tail -40; exit 1; fi
 
           dotnet build -c Release --nologo
+          dotnet test tests/IcsCompare.Tests -c Release --no-build --nologo
           MSSQL_CS="$CS" dotnet run --project tests/IcsCompare.Harness -c Release --no-build | tee report-console.txt
 
       - name: Upload the report

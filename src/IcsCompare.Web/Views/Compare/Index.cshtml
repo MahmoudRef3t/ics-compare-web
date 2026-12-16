@@ -13,53 +13,103 @@
     <section class="conns">
         <div class="conn" id="cardSource">
             <div class="conn-head"><span class="dot idle" id="dotSource"></span><span class="lbl">SOURCE</span><span class="conn-state" id="stateSource">not connected</span></div>
+
             <div class="conn-form" id="formSource">
-                <div class="field"><label for="srcServer">SERVER</label><input id="srcServer" placeholder="MY_SERVER\INSTANCE" autocomplete="off" /></div>
-                <div class="field"><label for="srcDb">DATABASE</label><input id="srcDb" placeholder="SAMPLE_DB" autocomplete="off" /></div>
-                <div class="field"><label for="srcAuth">AUTHENTICATION</label>
-                    <select id="srcAuth"><option value="sql">SQL Server</option><option value="windows">Windows</option></select>
+                <div class="field wide">
+                    <label for="srcServer">SERVER</label>
+                    <input id="srcServer" placeholder="SERVER\INSTANCE" autocomplete="off" spellcheck="false" />
+                    <span class="err" id="errSrcServer"></span>
                 </div>
-                <div class="field"><label for="srcUser">USER</label><input id="srcUser" autocomplete="off" /></div>
-                <div class="field wide"><label for="srcPass">PASSWORD</label><input id="srcPass" type="password" autocomplete="off" /></div>
+                <div class="field wide">
+                    <label>AUTHENTICATION</label>
+                    <div class="authpick" id="srcAuthPick">
+                        <button type="button" class="authbtn on" data-auth="sql">SQL Server authentication</button>
+                        <button type="button" class="authbtn" data-auth="windows">Windows authentication</button>
+                    </div>
+                    <span class="err" id="errSrcAuth"></span>
+                </div>
+                <div class="field" id="srcUserField"><label for="srcUser">USER NAME</label><input id="srcUser" autocomplete="off" spellcheck="false" /><span class="err" id="errSrcUser"></span></div>
+                <div class="field" id="srcPassField"><label for="srcPass">PASSWORD</label><input id="srcPass" type="password" autocomplete="off" /><span class="err" id="errSrcPass"></span></div>
+                <div class="field wide">
+                    <div class="loadrow">
+                        <button class="btn" id="loadSource">Load databases</button>
+                        <span class="conn-msg" id="msgSource"></span>
+                    </div>
+                    <span class="err" id="errSrcServer2"></span>
+                </div>
+                <div class="field wide hide" id="dbFieldSource">
+                    <label>DATABASE</label>
+                    <input id="dbFilterSource" class="dbfilter" placeholder="Filter databases" autocomplete="off" />
+                    <div class="dblist" id="dbListSource"></div>
+                    <label class="systoggle"><input type="checkbox" id="sysSource" /> Show system databases (master, model, msdb, tempdb)</label>
+                    <span class="err" id="errSrcDb"></span>
+                </div>
             </div>
+
             <div class="conn-progress hide" id="progSource">
                 <div class="conn-body"><span class="srv mono" id="srcLabel"></span></div>
                 <div class="prog"><div class="prog-line"><span id="srcProgLine">reading</span><span id="srcPct"></span></div><div class="bar"><i id="srcBar" style="width:0%"></i></div></div>
             </div>
-            <div class="conn-actions" id="actionsSource">
-                <button class="btn" id="testSource">Test</button>
-                <span class="conn-msg" id="msgSource"></span>
+
+            <div class="conn-foot">
+                <span class="picked" id="pickedSource">No database selected</span>
+                <button class="btn ghost small" id="testSource">Test connection</button>
             </div>
         </div>
 
         <div class="conn-mid">
-            <button class="btn primary" id="compareBtn">Compare</button>
+            <button class="btn primary" id="compareBtn" disabled>Compare</button>
             <button class="btn ghost hide" id="resetBtn">Reset</button>
         </div>
 
         <div class="conn" id="cardTarget">
             <div class="conn-head"><span class="dot idle" id="dotTarget"></span><span class="lbl">TARGET</span><span class="conn-state" id="stateTarget">not connected</span></div>
+
             <div class="conn-form" id="formTarget">
-                <div class="field"><label for="tgtServer">SERVER</label><input id="tgtServer" placeholder="MY_SERVER\INSTANCE" autocomplete="off" /></div>
-                <div class="field"><label for="tgtDb">DATABASE</label><input id="tgtDb" placeholder="SAMPLE_DB" autocomplete="off" /></div>
-                <div class="field"><label for="tgtAuth">AUTHENTICATION</label>
-                    <select id="tgtAuth"><option value="sql">SQL Server</option><option value="windows">Windows</option></select>
+                <div class="field wide">
+                    <label for="tgtServer">SERVER</label>
+                    <input id="tgtServer" placeholder="SERVER\INSTANCE" autocomplete="off" spellcheck="false" />
+                    <span class="err" id="errTgtServer"></span>
                 </div>
-                <div class="field"><label for="tgtUser">USER</label><input id="tgtUser" autocomplete="off" /></div>
-                <div class="field wide"><label for="tgtPass">PASSWORD</label><input id="tgtPass" type="password" autocomplete="off" /></div>
+                <div class="field wide">
+                    <label>AUTHENTICATION</label>
+                    <div class="authpick" id="tgtAuthPick">
+                        <button type="button" class="authbtn on" data-auth="sql">SQL Server authentication</button>
+                        <button type="button" class="authbtn" data-auth="windows">Windows authentication</button>
+                    </div>
+                    <span class="err" id="errTgtAuth"></span>
+                </div>
+                <div class="field" id="tgtUserField"><label for="tgtUser">USER NAME</label><input id="tgtUser" autocomplete="off" spellcheck="false" /><span class="err" id="errTgtUser"></span></div>
+                <div class="field" id="tgtPassField"><label for="tgtPass">PASSWORD</label><input id="tgtPass" type="password" autocomplete="off" /><span class="err" id="errTgtPass"></span></div>
+                <div class="field wide">
+                    <div class="loadrow">
+                        <button class="btn" id="loadTarget">Load databases</button>
+                        <span class="conn-msg" id="msgTarget"></span>
+                    </div>
+                    <span class="err" id="errTgtServer2"></span>
+                </div>
+                <div class="field wide hide" id="dbFieldTarget">
+                    <label>DATABASE</label>
+                    <input id="dbFilterTarget" class="dbfilter" placeholder="Filter databases" autocomplete="off" />
+                    <div class="dblist" id="dbListTarget"></div>
+                    <label class="systoggle"><input type="checkbox" id="sysTarget" /> Show system databases (master, model, msdb, tempdb)</label>
+                    <span class="err" id="errTgtDb"></span>
+                </div>
             </div>
+
             <div class="conn-progress hide" id="progTarget">
                 <div class="conn-body"><span class="srv mono" id="tgtLabel"></span></div>
                 <div class="prog"><div class="prog-line"><span id="tgtProgLine">reading</span><span id="tgtPct"></span></div><div class="bar"><i id="tgtBar" style="width:0%"></i></div></div>
             </div>
-            <div class="conn-actions" id="actionsTarget">
-                <button class="btn" id="testTarget">Test</button>
-                <span class="conn-msg" id="msgTarget"></span>
+
+            <div class="conn-foot">
+                <span class="picked" id="pickedTarget">No database selected</span>
+                <button class="btn ghost small" id="testTarget">Test connection</button>
             </div>
         </div>
     </section>
 
-    <div class="crednote">Credentials are used for this session only. They are never written to disk, to a log or to the database.</div>
+    <div class="crednote" id="credNote"><b>Schema only.</b> This tool reads the system catalog views and module definitions. It never reads a row from your tables. The password is remembered on this machine, encrypted with ASP.NET Core Data Protection, never in plain text and never logged.</div>
 
     <section class="summary hide" id="summary">
         <div class="sum-cell act" data-status="all"><span class="swatch" style="background:var(--same)"></span><span class="n" id="cSame">0</span><span class="k">Same</span></div>
@@ -83,7 +133,7 @@
             </div>
             <div class="list-meta"><span id="listKind">Objects</span><span id="listCount"></span></div>
             <div class="rows" id="rows">
-                <div class="empty"><b>No comparison yet</b><span>Enter two databases above and press Compare.</span></div>
+                <div class="empty"><b>No comparison yet</b><span>Choose a server and a database on each side, then press Compare.</span></div>
             </div>
         </div>
 

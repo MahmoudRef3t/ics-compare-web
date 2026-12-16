@@ -15,6 +15,8 @@ public sealed class ConnectionRequest
     public string Password { get; set; } = "";
     public bool TrustServerCertificate { get; set; } = true;
     public bool Encrypt { get; set; } = true;
+    public bool Remember { get; set; } = true;
+    public bool IncludeSystem { get; set; }
 
     public string Build()
     {

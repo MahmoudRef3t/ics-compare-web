@@ -1,8 +1,12 @@
+using Microsoft.AspNetCore.DataProtection;
 var builder = WebApplication.CreateBuilder(args);
 
 // Add services to the container.
 builder.Services.AddControllersWithViews();
 builder.Services.AddSingleton<IcsCompare.Web.Services.ComparisonJobs>();
+builder.Services.AddSingleton<IcsCompare.Web.Services.CredentialStore>();
+// Data Protection protects its key ring with DPAPI on Windows and with file permissions elsewhere.
+builder.Services.AddDataProtection().SetApplicationName("IcsCompare");
 
 var app = builder.Build();
 

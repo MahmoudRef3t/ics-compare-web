@@ -20,6 +20,29 @@ var failures = new List<string>();
 Console.WriteLine("Schema Compare harness");
 Console.WriteLine("repo root: " + root);
 
+// ---- connect path: the same calls the connect screen makes, against a real server ----------
+try
+{
+    var info = await ServerProbe.ProbeAsync(masterCs);
+    Console.WriteLine($"probe: version {info.Version} (major {info.MajorVersion}), database {info.Database}, collation {info.Collation}");
+    Check(!string.IsNullOrEmpty(info.Version), "server properties are read without a null cast");
+    Check(info.MajorVersion >= 12, "major version is resolved (falls back to ProductVersion when the property is NULL)");
+
+    var databases = await ServerProbe.ListDatabasesAsync(masterCs);
+    Console.WriteLine("databases visible: " + string.Join(", ", databases.Select(d => d.Name).Take(12)));
+    Check(databases.Count > 0, "database list comes back from the server");
+    var system = new[] { "master", "model", "msdb", "tempdb" };
+    Check(!databases.Any(d => system.Contains(d.Name, StringComparer.OrdinalIgnoreCase)),
+        "the default database list has no system databases in it");
+    var withSystem = await ServerProbe.ListDatabasesAsync(masterCs, includeSystem: true);
+    Check(withSystem.Any(d => d.Name.Equals("master", StringComparison.OrdinalIgnoreCase)),
+        "the show-system-databases option brings master back");
+}
+catch (Exception ex)
+{
+    failures.Add("connect path threw " + ex.GetType().Name + ": " + ex.Message);
+}
+
 CreateDatabase(masterCs, sourceDb);
 CreateDatabase(masterCs, targetDb);
 var srcCs = WithDatabase(masterCs, sourceDb);
